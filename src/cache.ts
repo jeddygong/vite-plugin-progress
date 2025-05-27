@@ -42,6 +42,6 @@ export const getCacheData = (): ICacheData => {
  * @returns 
  */
 export const setCacheData = (data: ICacheData) => {
-    !isDirExists && fs.mkdirSync(dirPath);
+    !isDirExists && fs.mkdirSync(dirPath, {recursive: true});
     fs.writeFileSync(filePath, JSON.stringify(data));
 };

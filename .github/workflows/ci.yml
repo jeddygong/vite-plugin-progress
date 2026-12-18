@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            examples/*/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run check
+      - name: Check package contents
+        run: node scripts/pack.mjs "$RUNNER_TEMP/plugin.tgz"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: plugin
+          path: ${{ runner.temp }}/plugin.tgz
+          if-no-files-found: error
+          retention-days: 1
+      - name: Build examples with the local plugin
+        run: |
+          for example in vanilla react vue3 vue2; do
+            pnpm --dir "examples/vite-$example" install --frozen-lockfile --strict-peer-dependencies
+            pnpm run "example:$example"
+          done
+
+  compatibility:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node: '18'
+            vite: '5.0.0 5.4.21 6.4.0 6.4.6'
+          - node: '20.19.0'
+            vite: '5.4.21 6.4.6 7.3.0 7.3.8 8.0.0 8.4.3'
+          - node: '22'
+            vite: ''
+          - node: '24'
+            vite: '7.3.0 7.3.8 8.0.0 8.4.1 8.4.3'
+    name: Consumer tests on Node ${{ matrix.node }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: plugin
+          path: ${{ runner.temp }}
+      - name: Install the checked package and test Vite
+        run: node test/compat.mjs --tarball "$RUNNER_TEMP/plugin.tgz" ${{ matrix.vite }}

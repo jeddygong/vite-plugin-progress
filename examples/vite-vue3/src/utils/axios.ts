@@ -1,24 +1,23 @@
-import axios, { AxiosResponse, AxiosRequestConfig } from 'axios';
+import axios from 'axios';
 
 const service = axios.create();
 
 // Request interceptors
 service.interceptors.request.use(
-    (config: AxiosRequestConfig) => {
+    (config) => {
         // do something
         return config;
     },
     (error: any) => {
-        Promise.reject(error);
+        return Promise.reject(error);
     }
 );
 
 // Response interceptors
 service.interceptors.response.use(
-    async (response: AxiosResponse) => {
+    (response) => {
         console.log(response);
-
-        // do something
+        return response;
     },
     (error: any) => {
         // do something

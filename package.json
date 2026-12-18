@@ -2,29 +2,45 @@
   "name": "vite-plugin-progress",
   "version": "0.0.7",
   "description": "A progress bar plugin for Vite.",
+  "files": [
+    "dist",
+    "README.zh-CN.md"
+  ],
   "main": "dist/index.js",
   "module": "dist/index.mjs",
   "types": "dist/index.d.ts",
   "exports": {
     ".": {
-      "require": "./dist/index.js",
-      "import": "./dist/index.mjs",
-      "types": "./dist/index.d.ts"
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      }
     }
   },
   "engines": {
-    "node": ">=14",
+    "node": ">=18",
     "pnpm": ">=7.0.0"
   },
   "packageManager": "pnpm@8.0.0",
   "scripts": {
     "dev": "pnpm run build --watch --ignore-watch examples",
     "build": "tsup src/index.ts --dts --format cjs,esm",
-    "prepublishOnly": "pnpm run build",
-    "release": "npx bumpp --push --tag --commit && pnpm publish",
-    "example:react": "cd examples/vite-react && pnpm run build",
-    "example:vue2": "cd examples/vite-vue2 && pnpm run build",
-    "example:vue3": "cd examples/vite-vue3 && pnpm run build"
+    "lint": "eslint src test scripts --ext .ts,.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "pnpm run build && node --test test/build.test.mjs",
+    "test:compat": "pnpm run build && node test/compat.mjs",
+    "check": "pnpm run lint && pnpm run typecheck && pnpm test",
+    "release:check": "pnpm run check && node test/compat.mjs",
+    "prepublishOnly": "pnpm run release:check",
+    "release": "node scripts/release.mjs",
+    "example:vanilla": "pnpm --dir examples/vite-vanilla run build",
+    "example:react": "pnpm --dir examples/vite-react run build",
+    "example:vue2": "pnpm --dir examples/vite-vue2 run build",
+    "example:vue3": "pnpm --dir examples/vite-vue3 run build"
   },
   "repository": {
     "type": "git",
@@ -42,23 +58,22 @@
   },
   "homepage": "https://github.com/jeddygong/vite-plugin-progress#readme",
   "peerDependencies": {
-    "vite": ">2.0.0-0"
+    "vite": "^5.0.0 || ^6.4.0 || ^7.3.0 || ^8.0.0"
   },
   "devDependencies": {
-    "@types/node": "^17.0.45",
+    "@types/node": "^22.19.3",
     "@types/progress": "^2.0.5",
     "@typescript-eslint/eslint-plugin": "^5.62.0",
     "@typescript-eslint/parser": "^5.62.0",
     "bumpp": "^7.2.0",
     "eslint": "^8.50.0",
     "esno": "^0.16.3",
-    "tsup": "^5.12.9",
-    "typescript": "^4.9.5",
-    "vite": "*"
+    "tsup": "^8.5.1",
+    "typescript": "^5.9.3",
+    "vite": "8.4.1"
   },
   "dependencies": {
     "picocolors": "^1.0.0",
-    "progress": "^2.0.3",
-    "rd": "^2.0.1"
+    "progress": "^2.0.3"
   }
 }

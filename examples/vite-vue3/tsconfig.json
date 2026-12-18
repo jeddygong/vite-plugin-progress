@@ -1,13 +1,10 @@
 {
     "compilerOptions": {
-        "typeRoots": [
-            "node_modules/@types", // 默认值
-            "src/types"
-        ],
         "target": "esnext",
+        "types": ["node", "web-bluetooth", "temporal-spec/global"],
         "useDefineForClassFields": true,
         "module": "esnext",
-        "moduleResolution": "node",
+        "moduleResolution": "bundler",
         "strict": true,
         "jsx": "preserve",
         "sourceMap": true,
@@ -20,6 +17,5 @@
             "@/*": ["src/*"]
         }
     },
-    "include": ["src/**/*.ts", "src/**/*.d.ts", "src/**/*.tsx", "src/**/*.vue"],
-    "references": [{ "path": "./tsconfig.node.json" }]
+    "include": ["src/**/*.ts", "src/**/*.d.ts", "src/**/*.tsx", "src/**/*.vue", "vite.config.ts"]
 }

@@ -2,16 +2,19 @@
   "name": "vite-vue2",
   "private": true,
   "version": "0.0.0",
+  "type": "module",
+  "packageManager": "pnpm@8.0.0",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview"
   },
+  "dependencies": {
+    "vue": "2.7.16"
+  },
   "devDependencies": {
-    "vite-plugin-vue2": "^1.9.3",
-    "vue": "^2.6.14",
-    "vite": "link:../../node_modules/vite",
-    "vite-plugin-progress": "link:../../",
-    "vue-template-compiler": "^2.6.14"
+    "@vitejs/plugin-vue2": "2.3.4",
+    "vite": "5.4.21",
+    "vite-plugin-progress": "link:../.."
   }
 }

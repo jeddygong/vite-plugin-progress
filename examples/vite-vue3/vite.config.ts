@@ -1,21 +1,21 @@
 import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
 import progress from 'vite-plugin-progress';
-import * as path from 'path';
+import { fileURLToPath } from 'node:url';
 
 // https://vitejs.dev/config/
 export default defineConfig({
     resolve: {
         alias: {
-            '@': path.resolve(__dirname, 'src')
+            '@': fileURLToPath(new URL('./src', import.meta.url))
         }
     },
     plugins: [vue(), progress({
-        format: 'building [:bar] :percent',
+        format: 'Building [:bar] :percent',
         total: 200,
         width: 60,
         complete: '=',
-        incomplete: '',
+        incomplete: '-',
     })],
     server: {
         port: 8080,

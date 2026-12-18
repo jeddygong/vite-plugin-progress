@@ -2,7 +2,7 @@
   "compilerOptions": {
     "module": "ESNext",
     "target": "esnext",
-    "moduleResolution": "node",
+    "moduleResolution": "bundler",
     "strict": true,
     "declaration": true,
     "noUnusedLocals": true,

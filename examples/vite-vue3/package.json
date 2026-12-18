@@ -1,25 +1,31 @@
 {
     "name": "vite-vue3-ts-pinia",
     "private": true,
+    "type": "module",
     "version": "0.0.1",
+    "engines": {
+        "node": ">=22.12.0"
+    },
     "scripts": {
         "dev": "vite",
         "build": "vue-tsc --noEmit && vite build",
         "preview": "vite preview"
     },
     "dependencies": {
-        "@vueuse/core": "^8.2.0",
-        "axios": "^0.26.1",
-        "pinia": "^2.0.12",
-        "vue": "^3.2.25",
-        "vue-router": "^4.0.14"
+        "@vueuse/core": "^15.1.0",
+        "axios": "^1.22.0",
+        "pinia": "^4.1.1",
+        "vue": "^3.5.48",
+        "vue-router": "^5.7.5"
     },
     "devDependencies": {
-        "@types/node": "^17.0.23",
-        "@vitejs/plugin-vue": "^2.2.0",
-        "typescript": "^4.5.4",
-        "vite": "link:../../node_modules/vite",
+        "@types/node": "^22.19.3",
+        "@types/web-bluetooth": "0.0.22",
+        "@vitejs/plugin-vue": "^6.1.2",
+        "temporal-spec": "1.0.1",
+        "typescript": "~5.9.3",
+        "vite": "8.4.1",
         "vite-plugin-progress": "link:../../",
-        "vue-tsc": "^0.29.8"
+        "vue-tsc": "^3.4.3"
     }
 }

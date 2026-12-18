@@ -35,6 +35,8 @@ try {
             : { typescript: '5.9.3', '@types/node': '22.19.3' };
         fs.writeFileSync(path.join(cwd, 'package.json'), JSON.stringify({
             private: true,
+            // Only Vite's esbuild dependency needs to run its binary installer in the test project.
+            allowScripts: { esbuild: true },
             dependencies: { vite: version, 'vite-plugin-progress': 'file:../plugin.tgz', ...types },
         }));
         execSync('npm install --strict-peer-deps --no-audit --no-fund', { cwd, stdio: 'inherit' });

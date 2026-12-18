@@ -16,7 +16,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v6
+      - name: Install the pinned pnpm version
+        run: |
+          package_manager=$(node -p 'require("./package.json").packageManager')
+          npm install --prefix "$RUNNER_TEMP/pnpm" --no-audit --no-fund "$package_manager"
+          echo "$RUNNER_TEMP/pnpm/node_modules/.bin" >> "$GITHUB_PATH"
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -24,7 +28,10 @@ jobs:
           cache-dependency-path: |
             pnpm-lock.yaml
             examples/*/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
+      - name: Install dependencies
+        run: |
+          pnpm --version
+          pnpm install --frozen-lockfile
       - run: pnpm run check
       - name: Check package contents
         run: node scripts/pack.mjs "$RUNNER_TEMP/plugin.tgz"

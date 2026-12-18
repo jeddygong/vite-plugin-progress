@@ -37,7 +37,8 @@ jobs:
         run: node scripts/pack.mjs "$RUNNER_TEMP/plugin.tgz"
       - uses: actions/upload-artifact@v7
         with:
-          name: plugin
+          # The npm tarball is already compressed. Transfer it directly without a ZIP wrapper.
+          archive: false
           path: ${{ runner.temp }}/plugin.tgz
           if-no-files-found: error
           retention-days: 1
@@ -73,7 +74,7 @@ jobs:
           node-version: ${{ matrix.node }}
       - uses: actions/download-artifact@v8
         with:
-          name: plugin
+          name: plugin.tgz
           path: ${{ runner.temp }}
       - name: Install the checked package and test Vite
         run: node test/compat.mjs --tarball "$RUNNER_TEMP/plugin.tgz" ${{ matrix.vite }}

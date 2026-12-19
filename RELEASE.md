@@ -4,6 +4,8 @@ Use Node.js 22.12+ and the pnpm version pinned in `package.json`. Run commands f
 
 ## Prepare
 
+Before the release review, move the applicable entries in [CHANGELOG.md](./CHANGELOG.md) from `Unreleased` to the planned version and date. The candidate tarball includes this file.
+
 1. Merge the changes into `main` for a stable release. A prerelease such as `0.1.0-rc.1` can also come from a branch such as `develop`. Start with a clean checkout at the tip of the corresponding branch on `origin`. Verify that `origin` points to the project and has the same fetch and push URL.
 2. Confirm that CI passed for the code you intend to release. Install with `pnpm install --frozen-lockfile`. Run `pnpm release --dry-run` to build, test and check the packed package locally. The compatibility tests install dependencies. This command skips version selection and remote permission checks.
 3. Check the branch and tag protection rules. If direct branch updates are prohibited, merge the version change through a pull request first, sync the local branch and select **as-is** in the next step.
@@ -12,7 +14,9 @@ Run `pnpm audit --prod` and `pnpm audit` to review runtime and development depen
 
 ## Publish
 
-Run `pnpm release` only when ready to publish. Choose the intended version carefully. Stable versions use the npm tag `latest` and prereleases use `next`. The script tests the candidate tarball, checks version availability and the logged-in account's [package permissions](https://docs.npmjs.com/cli/v11/commands/npm-access/) on `https://registry.npmjs.org/`, and verifies the remote branch and tag.
+Run `pnpm release` only when ready to publish. Stable versions use the npm tag `latest` and prereleases use `next`. Choose an npm version such as `0.1.0` or `0.1.0-rc.1`, without a `v` prefix or `+build` suffix. A new version must advance the local manifest. Use **as-is** if the manifest already contains the intended unpublished version.
+
+The candidate must be unpublished and newer than the current version on its target npm tag. Each tag advances independently. For example, if `latest` is `0.1.0`, the script rejects `0.0.8` even if it was never published. If `next` is `0.2.0-rc.2`, `0.2.0-rc.10` advances it. The script tests the candidate tarball, verifies the remote branch and Git tag, and checks the logged-in account's permissions on `https://registry.npmjs.org/`. [npm package permissions](https://docs.npmjs.com/cli/v11/commands/npm-access/)
 
 The script then creates the version commit if needed and probes both Git refs with [a dry run](https://git-scm.com/docs/git-push#Documentation/git-push.txt---dry-run). The probe skips local pre-push hooks. It cannot guarantee acceptance by server-side rules, and npm can still require two-factor authentication or reject a restricted token.
 

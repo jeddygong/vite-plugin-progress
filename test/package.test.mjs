@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,7 +11,7 @@ function fixture(t) {
     t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
     const cwd = path.join(directory, 'project');
     fs.mkdirSync(cwd);
-    for (const file of ['package.json', 'tsconfig.json', 'src', 'LICENSE', 'README.md', 'README.zh-CN.md']) {
+    for (const file of ['package.json', 'tsconfig.json', 'src', 'LICENSE', 'CHANGELOG.md', 'README.md', 'README.zh-CN.md']) {
         fs.cpSync(file, path.join(cwd, file), { recursive: true });
     }
     // Share the installed tools, but never build into the checkout's dist directory.
@@ -29,7 +29,7 @@ test('the project type check rejects implicit any parameters', t => {
     });
 });
 
-test('build removes stale output and packing rejects unexpected files', t => {
+test('build removes stale output and packing rejects unexpected files', async t => {
     const { cwd, directory } = fixture(t);
     const dist = path.join(cwd, 'dist');
     fs.mkdirSync(dist);
@@ -38,7 +38,21 @@ test('build removes stale output and packing rejects unexpected files', t => {
 
     execSync('npm run build', { cwd });
     assert.deepEqual(fs.readdirSync(dist).sort(), ['index.d.mts', 'index.d.ts', 'index.js', 'index.mjs']);
-    assert.ok(fs.statSync(pack(directory, cwd)).size > 0);
+    const archive = pack(directory, cwd);
+    await t.test('both packed READMEs have working package links and include the changelog', () => {
+        execFileSync('tar', ['-xzf', archive, '-C', directory]);
+        const installed = path.join(directory, 'package');
+        for (const filename of ['README.md', 'README.zh-CN.md']) {
+            const markdown = fs.readFileSync(path.join(installed, filename), 'utf8');
+            const links = Array.from(markdown.matchAll(/\]\(([^\s)]+)\)/g), match => match[1]);
+            for (const link of links) {
+                if (link.startsWith('#') || /^[a-z]+:/i.test(link)) continue;
+                const [file] = link.split('#');
+                assert.ok(fs.existsSync(path.resolve(installed, file)), `${filename} links to missing package file ${file}`);
+            }
+            assert.ok(links.includes('./CHANGELOG.md'), `Missing changelog link in ${filename}`);
+        }
+    });
 
     fs.writeFileSync(path.join(dist, 'unexpected.js'), 'unexpected');
     assert.throws(() => pack(directory, cwd), { code: 'ERR_ASSERTION', message: /Check the package contents/ });

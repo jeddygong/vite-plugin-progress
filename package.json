@@ -4,6 +4,7 @@
   "description": "A progress bar plugin for Vite.",
   "files": [
     "dist",
+    "CHANGELOG.md",
     "README.zh-CN.md"
   ],
   "main": "dist/index.js",
@@ -31,7 +32,7 @@
     "build": "tsup src/index.ts --dts --format cjs,esm --clean",
     "lint": "eslint src test scripts --ext .ts,.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "pnpm run build && node --test test/build.test.mjs test/consumer/watch.test.mjs test/package.test.mjs test/release.test.mjs",
+    "test": "pnpm run build && node --test test/build.test.mjs test/late-output.test.mjs test/output-validation.test.mjs test/consumer/watch.test.mjs test/package.test.mjs test/release.test.mjs",
     "test:compat": "pnpm run build && node test/compat.mjs",
     "check": "pnpm run lint && pnpm run typecheck && pnpm test",
     "release:check": "pnpm run check && node test/compat.mjs",
@@ -67,6 +68,7 @@
     "@typescript-eslint/parser": "^5.62.0",
     "bumpp": "^7.2.0",
     "eslint": "^8.57.1",
+    "semver": "^7.8.6",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",
     "vite": "8.4.1"

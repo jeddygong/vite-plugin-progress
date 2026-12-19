@@ -48,6 +48,8 @@ jobs:
             pnpm --dir "examples/vite-$example" install --frozen-lockfile --strict-peer-dependencies
             pnpm run "example:$example"
           done
+      - name: Test the Vue 2 example
+        run: pnpm --dir examples/vite-vue2 test
 
   compatibility:
     needs: build

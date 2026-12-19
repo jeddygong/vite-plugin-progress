@@ -11,12 +11,12 @@ const registry = 'https://registry.npmjs.org/';
 function fixture(t, overrides = {}) {
     const state = {
         branch: 'main', head: 'base', remote: 'base', version: '0.1.0', current: '0.0.7',
-        versions: ['0.0.7'], user: 'owner', access: 'read-write', ...overrides,
+        versions: ['0.0.7'], tags: { latest: '0.0.7' }, user: 'owner', access: 'read-write', ...overrides,
     };
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'progress-release-test-'));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     fs.mkdirSync(path.join(root, 'dist'));
-    for (const file of ['README.md', 'README.zh-CN.md', 'LICENSE']) fs.writeFileSync(path.join(root, file), '');
+    for (const file of ['README.md', 'README.zh-CN.md', 'CHANGELOG.md', 'LICENSE']) fs.writeFileSync(path.join(root, file), '');
     const writeManifest = (dir, version) => fs.writeFileSync(path.join(dir, 'package.json'),
         JSON.stringify({ name: 'vite-plugin-progress', version }));
     writeManifest(root, state.current);
@@ -45,7 +45,10 @@ function fixture(t, overrides = {}) {
         if (cmd === 'npm') {
             assert.deepEqual(args.slice(-2), ['--registry', registry]);
             record(action);
-            if (action === 'view') return JSON.stringify(state.versions);
+            if (action === 'view') {
+                assert.deepEqual(args.slice(1, 4), ['vite-plugin-progress', 'versions', 'dist-tags']);
+                return JSON.stringify({ versions: state.versions, 'dist-tags': state.tags });
+            }
             if (action === 'whoami') return JSON.stringify(state.user);
             if (action === 'access') {
                 assert.deepEqual(args.slice(1, 4), ['list', 'collaborators', 'vite-plugin-progress']);
@@ -96,11 +99,13 @@ function fixture(t, overrides = {}) {
             return { oldVersion: state.current, newVersion: state.version };
         },
         packArchive(dir) {
+            const changelog = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
+            assert.equal(fs.readFileSync(path.join(dir, 'CHANGELOG.md'), 'utf8'), changelog);
             archive = path.join(dir, 'candidate.tgz');
             return archive;
         },
     };
-    return { events, start: (args = [], env = {}) => release(args, tools, env) };
+    return { root, events, start: (args = [], env = {}) => release(args, tools, env) };
 }
 
 test('dry run only invokes local checks', async t => {
@@ -117,6 +122,41 @@ test('publish the tested package to the checked registry, then tag and push atom
         const { start, events } = fixture(t, options);
         await start();
         assert.deepEqual(events, ['check', 'compat', 'view', 'whoami', 'access', 'commit', 'probe', 'publish', 'tag', 'push']);
+    }
+});
+
+test('reject downgrades, invalid versions and ambiguous npm version identities', async t => {
+    for (const [options, message] of [
+        [{ version: '0.0.8', versions: ['0.0.7', '0.1.0'], tags: { latest: '0.1.0' } }, /latest.*0\.1\.0/],
+        [{ version: '0.1.0-rc.2', versions: ['0.0.7', '0.1.0-rc.10'],
+            tags: { latest: '0.0.7', next: '0.1.0-rc.10' } }, /next.*0\.1\.0-rc\.10/],
+        [{ current: '0.2.0', version: '0.1.0' }, /current version.*0\.2\.0/],
+        [{ version: '0.1.0+build-ci' }, /canonical npm version/],
+        [{ version: '0.1.0-rc.01' }, /canonical npm version/],
+        [{ version: 'v0.1.0' }, /canonical npm version/],
+        [{ tags: null }, /Cannot verify/],
+        [{ tags: { latest: 'unavailable' } }, /Cannot verify/],
+    ]) {
+        const { root, start, events } = fixture(t, options);
+        const manifest = path.join(root, 'package.json');
+        const before = fs.readFileSync(manifest, 'utf8');
+        await assert.rejects(start(), message);
+        assert.equal(fs.readFileSync(manifest, 'utf8'), before);
+        assert.ok(!events.some(e => ['commit', 'probe', 'publish', 'tag', 'push'].includes(e)));
+    }
+});
+
+test('advance each dist-tag independently with numeric SemVer precedence', async t => {
+    for (const options of [
+        { version: '0.10.0', versions: ['0.9.0', '1.0.0-beta.1'], tags: { latest: '0.9.0', next: '1.0.0-beta.1' } },
+        { branch: 'develop', version: '0.1.0-rc.10', versions: ['0.0.7', '0.1.0-rc.2'],
+            tags: { latest: '0.0.7', next: '0.1.0-rc.2' } },
+        { current: '0.1.0-rc.10', version: '0.1.0', versions: ['0.0.7', '0.1.0-rc.10'],
+            tags: { latest: '0.0.7', next: '0.1.0-rc.10' } },
+    ]) {
+        const { start, events } = fixture(t, options);
+        await start();
+        assert.equal(events.filter(e => e === 'publish').length, 1);
     }
 });
 

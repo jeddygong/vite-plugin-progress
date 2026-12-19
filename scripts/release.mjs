@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { versionBump } from 'bumpp';
+import semver from 'semver';
 import { pack } from './pack.mjs';
 
 const registry = 'https://registry.npmjs.org/';
@@ -35,13 +36,22 @@ function checkRefs(git, head, branch, tag, retryManifest) {
     throw new Error(`Synchronize ${branch} with origin/${branch} before releasing.`);
 }
 
-function checkNpm(run, name, version) {
+function checkNpm(run, name, version, channel) {
     const query = (...args) => JSON.parse(run('npm', [
         ...args, '--json', '--prefer-online', '--registry', registry,
     ], { encoding: 'utf8' }));
-    const versions = query('view', name, 'versions');
-    if (!Array.isArray(versions)) throw new Error(`Cannot verify the published versions of ${name}.`);
+    const metadata = query('view', name, 'versions', 'dist-tags');
+    const versions = metadata?.versions;
+    const tags = metadata?.['dist-tags'];
+    if (!Array.isArray(versions) || !tags || typeof tags !== 'object' || Array.isArray(tags)) {
+        throw new Error(`Cannot verify the published versions and dist-tags of ${name}.`);
+    }
     if (versions.includes(version)) throw new Error(`${name}@${version} is already published. See RELEASE.md before retrying.`);
+    const tagged = tags[channel];
+    if (tagged !== undefined) {
+        if (!semver.valid(tagged) || !versions.includes(tagged)) throw new Error(`Cannot verify npm tag ${channel} for ${name}.`);
+        if (semver.lte(version, tagged)) throw new Error(`Choose a version newer than npm tag ${channel} (${tagged}).`);
+    }
     const user = query('whoami');
     if (!user || query('access', 'list', 'collaborators', name)[user] !== 'read-write') {
         throw new Error(`The current npm account needs read-write access to ${name} on ${registry}.`);
@@ -55,7 +65,7 @@ async function publish(directory, { root, run, bump, packArchive }) {
     run('pnpm', ['run', 'check'], { stdio: 'inherit' });
 
     // Choose the version in isolation. A failed check must leave the working tree untouched.
-    for (const file of ['package.json', 'README.md', 'README.zh-CN.md', 'LICENSE', 'dist']) {
+    for (const file of ['package.json', 'README.md', 'README.zh-CN.md', 'CHANGELOG.md', 'LICENSE', 'dist']) {
         fs.cpSync(path.join(root, file), path.join(directory, file), { recursive: true });
     }
     const manifest = path.join(directory, 'package.json');
@@ -65,7 +75,12 @@ async function publish(directory, { root, run, bump, packArchive }) {
     const candidate = JSON.parse(fs.readFileSync(manifest, 'utf8'));
     const { name } = candidate;
     if (candidate.version !== newVersion) throw new Error('The candidate version does not match the selected version.');
-    const channel = newVersion.includes('-') ? 'next' : 'latest';
+    const selected = semver.parse(newVersion);
+    // npm normalizes the registry version, including stripping build metadata.
+    // Keep the manifest, npm version and Git tag in agreement.
+    if (!selected || selected.version !== newVersion) throw new Error('Select a canonical npm version such as 0.1.0 or 0.1.0-rc.1.');
+    if (semver.lt(selected, oldVersion)) throw new Error(`Choose a version at or above the current version (${oldVersion}).`);
+    const channel = selected.prerelease.length ? 'next' : 'latest';
     if (channel === 'latest' && branch !== 'main') throw new Error('Stable releases must be published from main.');
 
     const tag = `v${newVersion}`;
@@ -73,7 +88,7 @@ async function publish(directory, { root, run, bump, packArchive }) {
     const retry = oldVersion === newVersion;
     const archive = packArchive(directory, directory);
     run(process.execPath, ['test/compat.mjs', '--tarball', archive], { stdio: 'inherit' });
-    checkNpm(run, name, newVersion);
+    checkNpm(run, name, newVersion, channel);
     checkRefs(git, head, branch, tag, retry ? candidate : undefined);
     if (cleanHead(git) !== head || git('symbolic-ref', '--short', 'HEAD') !== branch) {
         throw new Error('The checkout changed during the release checks.');

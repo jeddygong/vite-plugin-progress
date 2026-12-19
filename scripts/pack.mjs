@@ -12,6 +12,7 @@ export function pack(directory, cwd = process.cwd()) {
     });
     const [{ filename, files }] = JSON.parse(output);
     assert.deepEqual(files.map(file => file.path).sort(), [
+        'CHANGELOG.md',
         'LICENSE',
         'README.md',
         'README.zh-CN.md',

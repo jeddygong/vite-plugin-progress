@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "test": "node --test build.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -14,7 +15,7 @@
   },
   "devDependencies": {
     "@vitejs/plugin-vue2": "2.3.4",
-    "vite": "5.4.21",
+    "vite": "7.3.8",
     "vite-plugin-progress": "link:../.."
   }
 }

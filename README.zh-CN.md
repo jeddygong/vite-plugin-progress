@@ -9,6 +9,8 @@
 
 在终端显示 `vite build` 和 `vite build --watch` 的构建进度。在 CI 中，插件默认每轮输出一行结果。
 
+[查看更新记录](./CHANGELOG.md)
+
 ![终端中的 Vite 构建进度条](https://raw.githubusercontent.com/jeddygong/vite-plugin-progress/main/demo.gif)
 
 ## 兼容性
@@ -28,7 +30,7 @@
 - **日志**　插件保留 Vite 的 `logLevel`。默认的 `info` 在交互式终端显示进度条，在 CI 或重定向时每个环境每轮只输出一行结果。`warn` 和 `error` 只提示失败，`silent` 关闭插件输出。
 - **输出目录**　成功提示会列出去重后的实际写入目录，包括 `output.dir` 覆盖的路径。`build.write: false` 时不显示目录。
 - **缓存**　计数按项目和环境分开写入 `<cacheDir>/vite-plugin-progress/`，失败时保留上次成功记录。Vite 5 和客户端构建缺少新缓存时会尝试读取项目下的 `node_modules/.progress/index.json`，无需手动迁移。
-- **回调**　每个环境的全部输出成功后调用一次 `callback(bar)`，watch 重建也遵循此规则。失败的环境不会触发回调。TypeScript 可直接推断 `bar.curr`、`bar.total` 和 `bar.complete`，也可从插件导入 `ProgressBar` 类型。
+- **回调**　每个环境的全部输出成功后调用一次 `callback(bar)`，watch 重建也遵循此规则。失败的环境不会触发回调。`bar.interrupt(message)` 会在交互式进度条上方打印消息，进度条隐藏时这条消息也会隐藏。TypeScript 可直接推断 `bar.curr`、`bar.total` 和 `bar.complete`，也可从插件导入 `ProgressBar` 类型。
 
 ## 安装和使用
 
@@ -81,13 +83,13 @@ export default {
 | --- | --- | --- |
 | `srcDir` | `src` | 首次估算时优先统计该目录中的模块。支持相对于 Vite `root` 的路径或绝对路径。 |
 | `format` | 内置格式 | 优先显示进度条和百分比。列宽足够时显示用时，有历史数据时还会显示模块和 chunk 数量。自定义格式保持原样。 |
-| `width` | `40` | 进度条的最大列数。 |
+| `width` | `40` | 进度条的最大列数。正小数向下取整，最少为 1 列。零、负数和非有限值使用默认宽度。 |
 | `complete` / `incomplete` | `█` / `░` | 已完成和未完成部分的字符。 |
 | `head` | 与 `complete` 相同 | 已完成部分的末尾字符。 |
-| `curr` / `total` | `0` / `100` | 初始刻度与总刻度。 |
-| `renderThrottle` | `16` | 两次刷新间的最短毫秒数。设为 `0` 关闭节流。 |
+| `curr` / `total` | `0` / `100` | 初始刻度向下取整并限制在 0 到 `total - 1` 之间，非有限值从 0 开始。总刻度必须是正的安全整数，其他值使用 100。 |
+| `renderThrottle` | `16` | 两次刷新间的最短毫秒数。设为 `0` 关闭节流。负数和非有限值使用默认间隔。 |
 | `clear` | `false` | 结束时清除进度条所在行。 |
-| `stream` | `process.stderr` | 插件的输出流。 |
+| `stream` | `process.stderr` | 可传入有 `write(text)` 方法的输出流，自定义流的类型声明可以独立于 `@types/node` 使用。 |
 | `callback` | 无 | 每个环境每轮构建成功后调用一次，参数为该环境的进度条实例。 |
 
 `format` 支持 [node-progress](https://github.com/tj/node-progress#tokens) 的 `:bar`、`:current`、`:total`、`:percent`、`:elapsed`、`:eta` 和 `:rate`。用时和预计剩余时间以秒为单位。`:transformCur` 和 `:chunkCur` 表示本轮的模块转换次数和 chunk 数量，`:transformTotal` 和 `:chunkTotal` 表示上次成功构建的计数，没有记录时为 0。
@@ -125,15 +127,17 @@ pnpm run example:vanilla
 
 | 示例目录 | Vite | 构建命令 |
 | --- | --- | --- |
-| [Vanilla JS](./examples/vite-vanilla) | 8.4.1 | `pnpm run example:vanilla` |
-| [React](./examples/vite-react) | 8.4.1 | `pnpm run example:react` |
-| [Vue 3](./examples/vite-vue3) | 8.4.1 | `pnpm run example:vue3` |
-| [Vue 2](./examples/vite-vue2) （旧项目） | 5.4.21 | `pnpm run example:vue2` |
+| [Vanilla JS](https://github.com/jeddygong/vite-plugin-progress/tree/develop/examples/vite-vanilla) | 8.4.1 | `pnpm run example:vanilla` |
+| [React](https://github.com/jeddygong/vite-plugin-progress/tree/develop/examples/vite-react) | 8.4.1 | `pnpm run example:react` |
+| [Vue 3](https://github.com/jeddygong/vite-plugin-progress/tree/develop/examples/vite-vue3) | 8.4.1 | `pnpm run example:vue3` |
+| [Vue 2](https://github.com/jeddygong/vite-plugin-progress/tree/develop/examples/vite-vue2) （旧项目） | 7.3.8 | `pnpm run example:vue2` |
+
+Vue 2 示例面向现有的 Vue 2.7 项目。插件的兼容性测试仍覆盖 Vite 5。Vue 2 已[结束官方维护](https://v2.vuejs.org/eol/)。
 
 - `pnpm run check` 执行 ESLint、类型检查、插件构建、构建残留清理与打包校验、Vite 构建与 watch 测试，并在离线模拟环境中测试发布流程。
 - `pnpm run test:compat` 把插件打包后装进临时项目，验证兼容性表中的 Vite 5～8 版本、ESM 与 CommonJS 类型以及 watch 重建。
 - `pnpm run release:check` 在当前 Node.js 下运行这两组检查，不修改版本号，也不发布。
-- 维护者可参考[发布与恢复说明](./RELEASE.md)。正式版从 `main` 发布，预发布版本使用 `next` 标签。
+- 维护者可参考[发布与恢复说明](https://github.com/jeddygong/vite-plugin-progress/blob/develop/RELEASE.md)。正式版从 `main` 发布，预发布版本使用 `next` 标签。
 
 ## 致谢
 

@@ -22,13 +22,14 @@ function fixture(t) {
     const stream = { write(text) { messages.push(text); } };
 
     async function run({ write = true, plugins = [], output, formats = ['es'], logLevel = 'info', options = {},
-        sharedConfig = false, entry = 'main.js', outDir = 'dist', cwd } = {}) {
+        sharedConfig = false, entry = 'main.js', outDir = 'dist', cwd, worker } = {}) {
         const config = {
             configFile: false,
             logLevel,
             customLogger: createLogger('silent'),
             root,
             cacheDir,
+            worker,
             plugins: [progress({
                 stream,
                 ...options,
@@ -36,6 +37,7 @@ function fixture(t) {
                     assert.equal(bar.complete, true);
                     assert.equal(bar.curr, bar.total);
                     callbacks++;
+                    options.callback?.(bar);
                 },
             }), ...plugins],
             build: {
@@ -87,6 +89,50 @@ test('a terminal advances through phases without completing early or going backw
         assert.equal(values.filter(value => value === 100).length, 1);
     }
     assert.equal(project.callbacks(), 2);
+});
+
+for (const [curr, total] of [[20, 100], [0, 1]]) {
+    test(`elapsed time and rate stay valid with ${curr} initial ticks out of ${total}`, async t => {
+        const project = terminalFixture(t, 'false');
+        await project.run({
+            plugins: [{ name: 'time-the-build', async generateBundle() {
+                await new Promise(resolve => setTimeout(resolve, 120));
+            } }],
+            options: { curr, total, format: ':current/:total :elapsed :rate', renderThrottle: 0 },
+        });
+        const frames = project.messages.filter(line => line.includes('/'));
+        assert.ok(frames[0].startsWith(`${curr}/${total} `));
+        for (const frame of frames) assert.match(frame, /^\d+\/\d+ \d+\.\d \d+$/);
+        const [count, elapsed, rate] = frames.at(-1).split(' ');
+        assert.equal(count, `${total}/${total}`);
+        assert.ok(Number(elapsed) >= 0.1);
+        assert.ok(Number.isFinite(Number(rate)));
+        assert.equal(project.callbacks(), 1);
+    });
+}
+
+test('numeric bar options produce whole ticks and columns and complete exactly once', async t => {
+    const project = terminalFixture(t, 'false');
+    const cases = [
+        { options: { width: 12.5, curr: 20.5 }, width: 12, initial: 20, total: 100 },
+        { options: { width: 0.5, curr: 200 }, width: 1, initial: 99, total: 100 },
+        { options: { width: 0, curr: -1, total: 10.5, renderThrottle: -1 }, width: 40, initial: 5, total: 100 },
+        { options: { width: -2, curr: NaN, total: 0, renderThrottle: Infinity }, width: 40, initial: 5, total: 100 },
+        { options: { width: Infinity, curr: Infinity, total: NaN, renderThrottle: NaN }, width: 40, initial: 5, total: 100 },
+    ];
+    for (const { options, width, initial, total } of cases) {
+        project.messages.length = 0;
+        await project.run({ options: {
+            renderThrottle: 0,
+            ...options,
+            format: '[:bar] :current/:total',
+            callback(bar) { assert.equal(bar.renderThrottle, options.renderThrottle === undefined ? 0 : 16); },
+        } });
+        const frames = project.messages.filter(line => line.startsWith('['));
+        assert.ok(frames[0].endsWith(` ${initial}/${total}`));
+        assert.equal(frames.at(-1), `[${'█'.repeat(width)}] ${total}/${total}`);
+    }
+    assert.equal(project.callbacks(), cases.length);
 });
 
 for (const columns of [24, 40, 80, 100, 120, 180]) {
@@ -182,6 +228,42 @@ test('CI and redirected streams receive one plain summary', async t => {
     const redirected = fixture(t);
     await redirected.run({ write: false });
     assert.deepEqual(redirected.messages, ['Build successful.\n']);
+});
+
+for (const mode of ['CI', 'redirected', 'warn', 'error', 'silent', 'interactive']) {
+    test(`a completion callback can interrupt the bar in ${mode} mode`, async t => {
+        const project = terminalFixture(t, mode === 'CI' ? 'true' : 'false');
+        if (mode === 'redirected') Object.assign(project.stream, { isTTY: false, cursorTo: undefined, clearLine: undefined });
+        const logLevel = ['warn', 'error', 'silent'].includes(mode) ? mode : 'info';
+        await project.run({ logLevel, options: {
+            clear: true,
+            callback(bar) { bar.interrupt('callback finished'); },
+        } });
+        assert.equal(project.callbacks(), 1);
+        if (mode === 'interactive') {
+            assert.ok(project.messages.includes('callback finished'));
+        } else {
+            assert.deepEqual(project.messages, logLevel === 'info' ? ['Build successful. Please see dist directory\n'] : []);
+        }
+    });
+}
+
+test('a worker and its parent build each complete once', async t => {
+    const project = fixture(t);
+    const workerMessages = [];
+    let workerCallbacks = 0;
+    fs.writeFileSync(path.join(project.root, 'worker.js'), 'self.postMessage(42);');
+    fs.writeFileSync(path.join(project.root, 'main.js'), "export const worker = new Worker(new URL('./worker.js', import.meta.url));");
+    await project.run({ worker: {
+        plugins: () => [progress({
+            stream: { write(text) { workerMessages.push(text); } },
+            callback() { workerCallbacks++; },
+        })],
+    } });
+    assert.equal(project.callbacks(), 1);
+    assert.equal(workerCallbacks, 1);
+    assert.deepEqual(project.messages, ['Build successful. Please see dist directory\n']);
+    assert.deepEqual(workerMessages, ['Build successful.\n']);
 });
 
 test('the summary uses the actual output directory only when writing to disk', async t => {

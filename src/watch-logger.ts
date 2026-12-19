@@ -3,7 +3,7 @@ import type { ResolvedConfig } from 'vite';
 
 type Logger = ResolvedConfig['logger'];
 
-export function observeWriteErrors(logger: Logger, observe: (error: unknown) => void): Logger['error'] {
+export function observeWatchErrors(logger: Logger, observe: (error: unknown) => void): Logger['error'] {
     const original = logger.error;
     return function (...args) {
         observe(args[1]?.error);

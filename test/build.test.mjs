@@ -21,7 +21,7 @@ function fixture(t) {
     let callbacks = 0;
     const stream = { write(text) { messages.push(text); } };
 
-    async function run({ write = true, plugins = [], output, formats = ['es'], logLevel = 'info', options = {},
+    async function run({ write = true, beforeProgress = [], plugins = [], output, formats = ['es'], logLevel = 'info', options = {},
         sharedConfig = false, entry = 'main.js', outDir = 'dist', cwd, worker } = {}) {
         const config = {
             configFile: false,
@@ -30,14 +30,14 @@ function fixture(t) {
             root,
             cacheDir,
             worker,
-            plugins: [progress({
+            plugins: [...beforeProgress, progress({
                 stream,
                 ...options,
                 callback(bar) {
                     assert.equal(bar.complete, true);
                     assert.equal(bar.curr, bar.total);
                     callbacks++;
-                    options.callback?.(bar);
+                    return options.callback?.(bar);
                 },
             }), ...plugins],
             build: {
@@ -164,6 +164,72 @@ test('a narrow terminal keeps the user format and cached count tokens', async t 
     assert.ok(project.messages.includes('My build 100% 1/1'));
 });
 
+function buildLibrary(project, outDir, plugins) {
+    return build({
+        configFile: false, root: project.root, cacheDir: path.dirname(project.countsDir),
+        customLogger: createLogger('silent'), plugins,
+        build: { outDir, lib: { entry: 'main.js', formats: ['es'], fileName: () => 'index.mjs' } },
+    });
+}
+
+test('one progress instance isolates concurrent programmatic builds', async t => {
+    const first = fixture(t);
+    const second = fixture(t);
+    fs.writeFileSync(path.join(second.root, 'extra.js'), 'export const value = 1');
+    fs.writeFileSync(path.join(second.root, 'main.js'), "export { value } from './extra.js'");
+    const bars = [];
+    const plugin = progress({ stream: first.stream, callback(bar) { bars.push(bar); } });
+    let started;
+    let resume;
+    const inFirst = new Promise(resolve => { started = resolve; });
+    const otherFinished = new Promise(resolve => { resume = resolve; });
+    const firstBuild = buildLibrary(first, 'first-out', [plugin, {
+        name: 'hold-first-build',
+        async transform(_code, id) {
+            if (path.basename(id) === 'main.js') {
+                started();
+                await otherFinished;
+            }
+        },
+    }]);
+    try {
+        await Promise.race([inFirst, firstBuild.then(() => assert.fail('first build must overlap the second'))]);
+        await buildLibrary(second, 'second-out', [plugin]);
+    } finally {
+        resume();
+        await firstBuild;
+    }
+    assert.equal(bars.length, 2);
+    assert.notEqual(bars[0], bars[1]);
+    assert.deepEqual(first.messages.map(line => line.trim()), [
+        'Build successful. Please see second-out directory', 'Build successful. Please see first-out directory',
+    ]);
+    function cachedModules(project, outDir) {
+        assert.ok(fs.existsSync(path.join(project.root, outDir, 'index.mjs')));
+        const files = fs.readdirSync(project.countsDir);
+        assert.equal(files.length, 1);
+        return JSON.parse(fs.readFileSync(path.join(project.countsDir, files[0]), 'utf8')).cacheTransformCount;
+    }
+    assert.ok(cachedModules(second, 'second-out') > cachedModules(first, 'first-out'));
+});
+
+if (!createBuilder) {
+    for (const kind of ['inherited', 'delegated']) {
+        test(`Vite 5 preserves ${kind} progress hooks`, async t => {
+            const project = fixture(t);
+            let callbacks = 0;
+            const base = progress({ stream: project.stream, callback() { callbacks++; } });
+            const decorated = kind === 'inherited' ? Object.create(base) : {
+                ...base, buildStart(...args) { return base.buildStart.apply(this, args); },
+            };
+            await buildLibrary(project, 'dist', [decorated]);
+            assert.equal(callbacks, 1);
+            assert.deepEqual(project.messages, ['Build successful. Please see dist directory\n']);
+            assert.equal(fs.readdirSync(project.countsDir).length, 1);
+        });
+    }
+}
+
 if (createBuilder) {
     for (const mode of ['serial', 'parallel', 'parallel with SSR failure']) {
         test(`one progress instance isolates client and SSR builds in ${mode} mode`, async t => {
@@ -209,6 +275,41 @@ if (createBuilder) {
             ].sort());
         });
     }
+}
+
+for (const failure of ['throw', 'reject']) {
+    test(`a completion callback that can ${failure} settles before reporting or caching success`, async t => {
+        const project = terminalFixture(t, 'false');
+        await project.run();
+        const [name] = fs.readdirSync(project.countsDir);
+        const cache = path.join(project.countsDir, name);
+        const previous = fs.readFileSync(cache, 'utf8');
+        fs.utimesSync(cache, 1, 1);
+        const previousTime = fs.statSync(cache).mtimeMs;
+        fs.writeFileSync(path.join(project.root, 'extra.js'), 'export const extra = 1');
+        fs.writeFileSync(path.join(project.root, 'main.js'), "export { extra } from './extra.js'");
+        project.messages.length = 0;
+        const error = new Error('completion callback failed');
+        const options = { format: ':percent', renderThrottle: 0, callback() {
+            if (failure === 'throw') throw error;
+            return new Promise((_resolve, reject) => setImmediate(() => reject(error)));
+        } };
+        await assert.rejects(project.run({ options }), reason => reason === error);
+        assert.equal(project.callbacks(), 2);
+        assert.doesNotMatch(project.messages.join(''), /100%|Build successful/);
+        assert.equal(project.messages.filter(text => text.includes('Build failed')).length, 1);
+        assert.equal(fs.readFileSync(cache, 'utf8'), previous);
+        assert.equal(fs.statSync(cache).mtimeMs, previousTime);
+
+        await project.run({ options: { ...options, async callback() {
+            await new Promise(resolve => setImmediate(resolve));
+            assert.equal(fs.statSync(cache).mtimeMs, previousTime);
+            assert.doesNotMatch(project.messages.join(''), /100%|Build successful/);
+        } } });
+        assert.equal(project.callbacks(), 3);
+        assert.match(project.messages.join(''), /100%.*Build successful/s);
+        assert.ok(fs.statSync(cache).mtimeMs > previousTime);
+    });
 }
 
 test('failed output never reaches 100% in a terminal', async t => {
@@ -402,6 +503,43 @@ test('output plugins added in configResolved still complete once across formats'
     assert.deepEqual(formats, ['es', 'cjs']);
     assert.equal(project.callbacks(), 1);
     assert.match(project.messages.join(''), /Build successful/);
+});
+
+test('a pre outputOptions error before the progress plugin invalidates an earlier written format', async t => {
+    const project = terminalFixture(t, 'false');
+    const formats = ['es', 'cjs'];
+    const error = new Error('CJS output rejected');
+    const written = [];
+    await project.run({ formats });
+    assert.equal(project.callbacks(), 1);
+    const [file] = fs.readdirSync(project.countsDir);
+    const cache = path.join(project.countsDir, file);
+    const previous = fs.readFileSync(cache, 'utf8');
+    fs.utimesSync(cache, 1, 1);
+    const mtime = fs.statSync(cache).mtimeMs;
+    project.messages.length = 0;
+
+    await assert.rejects(project.run({
+        formats,
+        options: { format: ':percent', renderThrottle: 0 },
+        beforeProgress: [{
+            name: 'validate-before-progress',
+            enforce: 'pre',
+            outputOptions: {
+                order: 'pre',
+                handler(options) {
+                    if (options.format === 'cjs') throw error;
+                },
+            },
+            writeBundle(options) { written.push(options.format); },
+        }],
+    }), reason => reason === error);
+    assert.deepEqual(written, ['es']);
+    assert.doesNotMatch(project.messages.join(''), /100%|Build successful/);
+    assert.equal(project.messages.filter(text => text.includes('Build failed')).length, 1);
+    assert.equal(project.callbacks(), 1);
+    assert.equal(fs.readFileSync(cache, 'utf8'), previous);
+    assert.equal(fs.statSync(cache).mtimeMs, mtime);
 });
 
 test('outputOptions failure before the second render invalidates earlier success', async t => {

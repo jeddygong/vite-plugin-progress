@@ -11,7 +11,7 @@
 
 [查看更新记录](./CHANGELOG.md)
 
-![终端中的 Vite 构建进度条](https://raw.githubusercontent.com/jeddygong/vite-plugin-progress/main/demo.gif)
+![终端中的 Vite 构建进度条](./demo.gif)
 
 ## 兼容性
 
@@ -29,8 +29,8 @@
 - **运行环境**　Node.js 最低版本从 14 提高到 18。请按上表选用 Vite 5、6.4+、7.3+ 或 8。使用 Vite 7 或 8 时，Node.js 20.x 至少需要 20.19，也可以使用 22.12 及以上版本。
 - **日志**　插件保留 Vite 的 `logLevel`。默认的 `info` 在交互式终端显示进度条，在 CI 或重定向时每个环境每轮只输出一行结果。`warn` 和 `error` 只提示失败，`silent` 关闭插件输出。
 - **输出目录**　成功提示会列出去重后的实际写入目录，包括 `output.dir` 覆盖的路径。`build.write: false` 时不显示目录。
-- **缓存**　计数按项目和环境分开写入 `<cacheDir>/vite-plugin-progress/`，失败时保留上次成功记录。Vite 5 和客户端构建缺少新缓存时会尝试读取项目下的 `node_modules/.progress/index.json`，无需手动迁移。
-- **回调**　每个环境的全部输出成功后调用一次 `callback(bar)`，watch 重建也遵循此规则。失败的环境不会触发回调。`bar.interrupt(message)` 会在交互式进度条上方打印消息，进度条隐藏时这条消息也会隐藏。TypeScript 可直接推断 `bar.curr`、`bar.total` 和 `bar.complete`，也可从插件导入 `ProgressBar` 类型。
+- **缓存**　计数按项目和环境分开写入 `<cacheDir>/vite-plugin-progress/`，失败时保留上次成功记录。父客户端构建（含 Vite 5）缺少新缓存时会尝试读取项目下的 `node_modules/.progress/index.json`，无需手动迁移。
+- **回调**　每个环境的全部输出成功后调用一次 `callback(bar)`，watch 重建也遵循此规则。插件会等待回调返回的 Promise 完成，再显示 100%、更新缓存并报告成功。回调抛错或 Promise 被拒绝时，单次构建会以原始错误结束。`bar.interrupt(message)` 会在交互式进度条上方打印消息，进度条隐藏时这条消息也会隐藏。TypeScript 可直接推断 `bar.curr`、`bar.total` 和 `bar.complete`，也可从插件导入 `ProgressBar` 类型。
 
 ## 安装和使用
 
@@ -102,17 +102,23 @@ export default {
 
 **watch 模式下，构建失败后会怎样？**
 
-运行 `pnpm exec vite build --watch` 后，每轮构建都会重新计数。所有产物处理完毕后才会显示 100% 并调用一次回调。失败时保留上次成功的计数，修复文件后可以继续构建。
+运行 `pnpm exec vite build --watch` 后，每轮构建都会重新计数。所有产物处理完毕后才会显示 100% 并调用一次回调。失败时保留上次成功的计数，修复文件后可以继续构建。若 Vite 在后台关闭本轮结果时完成回调抛错，插件会将错误交给 Vite 的日志器并继续监听。
 
-Vite 8 可能会分别重建各个库格式。如果多个格式写到同一个目录，重建时发现之前生成的文件被清除，可以在 watch 模式下设置 `build.emptyOutDir: false`，并在启动监听前自行清理旧产物。插件不会改动这个选项。
+Vite 7 按最终生效的 Rollup watch `skipWrite` 设置判断是否写盘，内存构建成功时不显示输出目录。Vite 8 可能会分别重建各个库格式。如果变更文件只被一种格式监听，该格式重建完成后就会触发本轮回调。如果多个格式写到同一个目录，重建时发现之前生成的文件被清除，可以在 watch 模式下设置 `build.emptyOutDir: false`，并在启动监听前自行清理旧产物。插件不会改动这个选项。
 
 **客户端和 SSR 同时构建时，回调执行几次？**
 
 Vite 6～8 的构建环境各自维护进度和缓存。客户端和 SSR 都成功时，`callback` 会执行两次。只有客户端成功时，回调只执行一次。同一环境输出多种格式时，所有格式都成功后才调用一次。并行构建时，回调顺序取决于各环境的完成时间。
 
+在 Vite 5 中，并发调用 `build()` 可以共用 `progress()` 返回的实例。如果自行包装了构建钩子并在里面调用原钩子，请为每次并发构建创建独立实例。
+
+**Vite 5 怎样等待 worker 的最后一个钩子？**
+
+如果有 `options` 钩子会在构建中动态追加 worker 插件，请在父构建的 `plugins` 和 `worker.plugins` 中分别注册 `progress()`，这样进度插件能跟踪最终插件列表中的资源生成和关闭钩子。如果只在 worker 中注册，且后续追加的插件无法被跟踪，默认日志级别会提示 `Worker result unconfirmed`，并跳过本轮回调与缓存更新。
+
 **首次构建如何估算进度？缓存损坏怎么办？**
 
-插件根据 Vite 实际转换的模块估算进度，无需扫描源码目录。构建成功后，计数按项目 `root` 和环境分开保存在 `<cacheDir>/vite-plugin-progress/<hash>.json`。缓存缺失、损坏或无法写入都不会阻止构建。
+插件根据 Vite 实际转换的模块估算进度，无需扫描源码目录。构建成功后，计数按项目 `root` 和环境分开保存在 `<cacheDir>/vite-plugin-progress/<hash>.json`。worker 缓存还会区分入口，父构建和各个 worker 各自保存计数。缓存缺失、损坏或无法写入都不会阻止构建。
 
 ## 示例与测试
 
@@ -127,17 +133,17 @@ pnpm run example:vanilla
 
 | 示例目录 | Vite | 构建命令 |
 | --- | --- | --- |
-| [Vanilla JS](https://github.com/jeddygong/vite-plugin-progress/tree/develop/examples/vite-vanilla) | 8.4.1 | `pnpm run example:vanilla` |
-| [React](https://github.com/jeddygong/vite-plugin-progress/tree/develop/examples/vite-react) | 8.4.1 | `pnpm run example:react` |
-| [Vue 3](https://github.com/jeddygong/vite-plugin-progress/tree/develop/examples/vite-vue3) | 8.4.1 | `pnpm run example:vue3` |
-| [Vue 2](https://github.com/jeddygong/vite-plugin-progress/tree/develop/examples/vite-vue2) （旧项目） | 7.3.8 | `pnpm run example:vue2` |
+| [Vanilla JS](./examples/vite-vanilla) | 8.4.1 | `pnpm run example:vanilla` |
+| [React](./examples/vite-react) | 8.4.1 | `pnpm run example:react` |
+| [Vue 3](./examples/vite-vue3) | 8.4.1 | `pnpm run example:vue3` |
+| [Vue 2](./examples/vite-vue2) （旧项目） | 7.3.8 | `pnpm run example:vue2` |
 
 Vue 2 示例面向现有的 Vue 2.7 项目。插件的兼容性测试仍覆盖 Vite 5。Vue 2 已[结束官方维护](https://v2.vuejs.org/eol/)。
 
 - `pnpm run check` 执行 ESLint、类型检查、插件构建、构建残留清理与打包校验、Vite 构建与 watch 测试，并在离线模拟环境中测试发布流程。
 - `pnpm run test:compat` 把插件打包后装进临时项目，验证兼容性表中的 Vite 5～8 版本、ESM 与 CommonJS 类型以及 watch 重建。
 - `pnpm run release:check` 在当前 Node.js 下运行这两组检查，不修改版本号，也不发布。
-- 维护者可参考[发布与恢复说明](https://github.com/jeddygong/vite-plugin-progress/blob/develop/RELEASE.md)。正式版从 `main` 发布，预发布版本使用 `next` 标签。
+- 维护者可参考[发布与恢复说明](./RELEASE.md)。正式版从 `main` 发布，预发布版本使用 `next` 标签。
 
 ## 致谢
 

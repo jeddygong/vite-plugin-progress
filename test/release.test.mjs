@@ -3,12 +3,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { versionBump } from 'bumpp';
+import prompts from 'prompts';
 import { release } from '../scripts/release.mjs';
 
 const registry = 'https://registry.npmjs.org/';
 
 // Every command, including read-only Git and npm queries, is simulated.
-function fixture(t, overrides = {}) {
+function fixture(t, overrides = {}, toolOverrides = {}) {
     const state = {
         branch: 'main', head: 'base', remote: 'base', version: '0.1.0', current: '0.0.7',
         versions: ['0.0.7'], tags: { latest: '0.0.7' }, user: 'owner', access: 'read-write', ...overrides,
@@ -93,17 +95,21 @@ function fixture(t, overrides = {}) {
     }
     const tools = {
         root, run,
+        prompt: () => ({ confirmed: true }),
         bump({ cwd }) {
             assert.notEqual(cwd, root);
             writeManifest(cwd, state.version);
             return { oldVersion: state.current, newVersion: state.version };
         },
-        packArchive(dir) {
+        packArchive(dir, cwd, ref) {
+            assert.equal(cwd, dir);
+            assert.equal(ref, tag);
             const changelog = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
             assert.equal(fs.readFileSync(path.join(dir, 'CHANGELOG.md'), 'utf8'), changelog);
             archive = path.join(dir, 'candidate.tgz');
             return archive;
         },
+        ...toolOverrides,
     };
     return { root, events, start: (args = [], env = {}) => release(args, tools, env) };
 }
@@ -143,6 +149,40 @@ test('reject downgrades, invalid versions and ambiguous npm version identities',
         await assert.rejects(start(), message);
         assert.equal(fs.readFileSync(manifest, 'utf8'), before);
         assert.ok(!events.some(e => ['commit', 'probe', 'publish', 'tag', 'push'].includes(e)));
+    }
+});
+
+test('the real version selector requires confirmation of the exact normalized npm version', async t => {
+    t.after(() => prompts.override({}));
+    for (const [input, version, answer] of [
+        ['v0.1.0', '0.1.0', undefined], // Submit the default choice.
+        ['0.1.0+demo', '0.1.0', new Error('cancel prompt')],
+        ['0.1.0+demo', '0.1.0', true],
+        ['0.1.0-rc.1', '0.1.0-rc.1', true],
+    ]) {
+        const questions = [];
+        const { root, start, events } = fixture(t, { version }, {
+            bump: versionBump,
+            prompt(question) {
+                questions.push(question);
+                return prompts(question);
+            },
+        });
+        // Exercise bumpp's custom-version validation and normalization in the real menu.
+        prompts.override({ release: 'custom', custom: input });
+        prompts.inject([answer]);
+        if (answer === true) {
+            await start();
+            assert.ok(events.includes('publish'));
+        } else {
+            await assert.rejects(start(), /Release cancelled/);
+            assert.deepEqual(events, ['check']);
+            assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version, '0.0.7');
+        }
+        const channel = version.includes('-') ? 'next' : 'latest';
+        assert.equal(questions.length, 1);
+        assert.equal(questions[0].message, `Publish vite-plugin-progress@${version} to npm with tag ${channel}?`);
+        assert.equal(questions[0].initial, false);
     }
 });
 

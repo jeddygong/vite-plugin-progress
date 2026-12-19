@@ -7,9 +7,10 @@ interface BuildCounts {
     cacheChunkCount: number;
 }
 
-export function getCachePath(root: string, cacheDir: string, environment: string): string {
+export function getCachePath(root: string, cacheDir: string, environment: string, workerInput?: unknown): string {
     // Keep the original single-environment cache for Vite 5 and client builds.
-    const identity = environment === 'client' ? root : `${root}\0${environment}`;
+    let identity = environment === 'client' ? root : `${root}\0${environment}`;
+    if (workerInput !== undefined) identity += `\0worker\0${JSON.stringify(workerInput)}`;
     const key = createHash('sha256').update(identity).digest('hex').slice(0, 16);
     return path.join(cacheDir, 'vite-plugin-progress', key + '.json');
 }

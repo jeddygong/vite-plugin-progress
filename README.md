@@ -11,7 +11,7 @@ Show progress for `vite build` and `vite build --watch` in your terminal. In CI 
 
 [View the changelog](./CHANGELOG.md)
 
-![Vite build progress in a terminal](https://raw.githubusercontent.com/jeddygong/vite-plugin-progress/main/demo.gif)
+![Vite build progress in a terminal](./demo.gif)
 
 ## Compatibility
 
@@ -29,8 +29,8 @@ If Vite 5.0.0 reports an `FSWatcher` type error with newer `@types/node`, try Vi
 - **Runtime** — The minimum Node.js version rises from 14 to 18. Choose Vite 5, 6.4+, 7.3+ or 8 from the table above. Vite 7 and 8 require Node.js 20.19+ on the 20.x line or Node.js 22.12+.
 - **Logging** — The plugin respects Vite's `logLevel`. At the default `info` level, interactive terminals show the bar and CI or redirected streams get one result line per environment per build. With `warn` or `error`, only failures appear. Use `silent` to disable plugin output.
 - **Output paths** — Success messages list each actual output directory once, including `output.dir` overrides. With `build.write: false`, the message omits directories.
-- **Cache** — The plugin stores counts by project and environment under `<cacheDir>/vite-plugin-progress/`. Failures preserve the last successful counts. Vite 5 and client builds can read the project's `node_modules/.progress/index.json` if the new cache is missing. No manual migration is needed.
-- **Callback** — Each environment calls `callback(bar)` once after all its outputs succeed, including on watch rebuilds. Failed environments skip the callback. Use `bar.interrupt(message)` to print above an interactive bar. When the bar is hidden, the message is suppressed. TypeScript infers `bar.curr`, `bar.total` and `bar.complete`. You can also import the `ProgressBar` type from the plugin.
+- **Cache** — The plugin stores counts by project and environment under `<cacheDir>/vite-plugin-progress/`. Failures preserve the last successful counts. Parent client builds, including Vite 5, can read the project's `node_modules/.progress/index.json` if the new cache is missing. No manual migration is needed.
+- **Callback** — Each environment calls `callback(bar)` once after all its outputs succeed, including on watch rebuilds. The plugin waits for a returned promise before rendering 100%, updating the cache or reporting success. A thrown error or rejected promise fails a one-shot build. Use `bar.interrupt(message)` to print above an interactive bar. When the bar is hidden, the message is suppressed. TypeScript infers `bar.curr`, `bar.total` and `bar.complete`. You can also import the `ProgressBar` type from the plugin.
 
 ## Getting started
 
@@ -102,17 +102,23 @@ The plugin runs only during builds. Run `pnpm exec vite build` in an interactive
 
 **What happens after a failed watch build?**
 
-Run `pnpm exec vite build --watch` to start a new count on each rebuild. Progress reaches 100% and the callback fires once after all outputs complete. A failed build keeps the last successful counts. Fix the file to trigger another build.
+Run `pnpm exec vite build --watch` to start a new count on each rebuild. Progress reaches 100% and the callback fires once after all outputs complete. A failed build keeps the last successful counts. Fix the file to trigger another build. If the completion callback fails while Vite closes a watch result in the background, the plugin sends the error to Vite’s logger and keeps watching.
 
-Vite 8 can rebuild library formats separately. If one format clears another's files in a shared output directory, consider setting `build.emptyOutDir: false` for watch mode and cleaning stale files before starting the watcher. The plugin leaves this option unchanged.
+Vite 7 honors the effective Rollup watch `skipWrite` setting and reports successful in-memory builds without an output directory. Vite 8 can rebuild library formats separately. When only one format watches a changed file, that format can complete the rebuild and trigger its callback. If one format clears another's files in a shared output directory, consider setting `build.emptyOutDir: false` for watch mode and cleaning stale files before starting the watcher. The plugin leaves this option unchanged.
 
 **How often does the callback run for client and SSR builds?**
 
 In Vite 6–8, each environment has its own progress and cache. When both the client and SSR builds succeed, `callback` runs twice. If only the client succeeds, it runs once. Multiple formats in one environment trigger one callback after all formats succeed. Parallel builds call back in completion order.
 
+In Vite 5, concurrent programmatic `build()` calls can share the instance returned by `progress()`. If your code wraps a build hook and delegates to the original hook, create a fresh instance for each concurrent build.
+
+**How do I track a worker's final hooks in Vite 5?**
+
+If an `options` hook adds worker plugins during the build, register `progress()` in both the parent `plugins` list and `worker.plugins`. This lets progress observe the final worker plugins, including their asset emissions and closing hooks. If only the worker instance is installed and a later plugin escapes observation, progress prints `Worker result unconfirmed` at the default log level and skips the callback and cache update for that build.
+
 **How does the estimate work without a cache?**
 
-The first build uses modules as Vite transforms them, without scanning your source directory. Successful builds save counts in `<cacheDir>/vite-plugin-progress/<hash>.json`, keyed by project `root` and environment. A missing, corrupt or unwritable cache never blocks the build.
+The first build uses modules as Vite transforms them, without scanning your source directory. Successful builds save counts in `<cacheDir>/vite-plugin-progress/<hash>.json`, keyed by project `root` and environment. Workers also use their entry in the cache key, keeping their counts separate from the parent and other workers. A missing, corrupt or unwritable cache never blocks the build.
 
 ## Examples and tests
 
@@ -127,17 +133,17 @@ pnpm run example:vanilla
 
 | Example directory | Vite | Build command |
 | --- | --- | --- |
-| [Vanilla JS](https://github.com/jeddygong/vite-plugin-progress/tree/develop/examples/vite-vanilla) | 8.4.1 | `pnpm run example:vanilla` |
-| [React](https://github.com/jeddygong/vite-plugin-progress/tree/develop/examples/vite-react) | 8.4.1 | `pnpm run example:react` |
-| [Vue 3](https://github.com/jeddygong/vite-plugin-progress/tree/develop/examples/vite-vue3) | 8.4.1 | `pnpm run example:vue3` |
-| [Vue 2](https://github.com/jeddygong/vite-plugin-progress/tree/develop/examples/vite-vue2) (legacy) | 7.3.8 | `pnpm run example:vue2` |
+| [Vanilla JS](./examples/vite-vanilla) | 8.4.1 | `pnpm run example:vanilla` |
+| [React](./examples/vite-react) | 8.4.1 | `pnpm run example:react` |
+| [Vue 3](./examples/vite-vue3) | 8.4.1 | `pnpm run example:vue3` |
+| [Vue 2](./examples/vite-vue2) (legacy) | 7.3.8 | `pnpm run example:vue2` |
 
 The Vue 2 example targets existing Vue 2.7 projects. The plugin's compatibility suite still covers Vite 5. Vue 2 has reached [end of life](https://v2.vuejs.org/eol/).
 
 - `pnpm run check` runs ESLint, type checking, the plugin build, stale file cleanup and packaging checks, Vite build and watch tests, and simulated release tests.
 - `pnpm run test:compat` installs the packed plugin in temporary projects and tests the listed Vite 5–8 versions, ESM and CommonJS types, and watch rebuilds.
 - `pnpm run release:check` runs both checks on the current Node.js version without changing the version or publishing.
-- See the [release and recovery guide](https://github.com/jeddygong/vite-plugin-progress/blob/develop/RELEASE.md) for maintainers. Stable releases come from `main`. Prereleases use the `next` tag.
+- See the [release and recovery guide](./RELEASE.md) for maintainers. Stable releases come from `main`. Prereleases use the `next` tag.
 
 ## Thanks
 

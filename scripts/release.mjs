@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { versionBump } from 'bumpp';
+import prompts from 'prompts';
 import semver from 'semver';
 import { pack } from './pack.mjs';
 
@@ -58,7 +59,7 @@ function checkNpm(run, name, version, channel) {
     }
 }
 
-async function publish(directory, { root, run, bump, packArchive }) {
+async function publish(directory, { root, run, bump, prompt = prompts, packArchive }) {
     const git = (...args) => run('git', args, { encoding: 'utf8' }).trim();
     const head = cleanHead(git);
     const branch = git('symbolic-ref', '--short', 'HEAD');
@@ -82,11 +83,17 @@ async function publish(directory, { root, run, bump, packArchive }) {
     if (semver.lt(selected, oldVersion)) throw new Error(`Choose a version at or above the current version (${oldVersion}).`);
     const channel = selected.prerelease.length ? 'next' : 'latest';
     if (channel === 'latest' && branch !== 'main') throw new Error('Stable releases must be published from main.');
+    // bumpp normalizes custom input before returning the version it wrote.
+    const { confirmed } = await prompt({
+        type: 'confirm', name: 'confirmed', initial: false,
+        message: `Publish ${name}@${newVersion} to npm with tag ${channel}?`,
+    });
+    if (!confirmed) throw new Error('Release cancelled.');
 
     const tag = `v${newVersion}`;
     const ref = `refs/tags/${tag}`;
     const retry = oldVersion === newVersion;
-    const archive = packArchive(directory, directory);
+    const archive = packArchive(directory, directory, tag);
     run(process.execPath, ['test/compat.mjs', '--tarball', archive], { stdio: 'inherit' });
     checkNpm(run, name, newVersion, channel);
     checkRefs(git, head, branch, tag, retry ? candidate : undefined);

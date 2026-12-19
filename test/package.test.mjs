@@ -29,6 +29,31 @@ test('the project type check rejects implicit any parameters', t => {
     });
 });
 
+test('release tarballs link both READMEs to files at the candidate tag', t => {
+    const { cwd, directory } = fixture(t);
+    execSync('npm run build', { cwd });
+    const manifest = path.join(cwd, 'package.json');
+    const pkg = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+    const readmes = ['README.md', 'README.zh-CN.md'];
+    const original = readmes.map(name => fs.readFileSync(path.join(cwd, name), 'utf8'));
+    const repository = 'https://github.com/jeddygong/vite-plugin-progress';
+    for (const version of ['0.1.0', '0.2.0-rc.1']) {
+        fs.writeFileSync(manifest, JSON.stringify({ ...pkg, version }));
+        const tag = 'v' + version;
+        const archive = pack(directory, cwd, tag);
+        execFileSync('tar', ['-xzf', archive, '-C', directory]);
+        for (const [i, name] of readmes.entries()) {
+            const packed = fs.readFileSync(path.join(directory, 'package', name), 'utf8');
+            for (const example of ['vanilla', 'react', 'vue2', 'vue3']) {
+                assert.ok(packed.includes(`(${repository}/tree/${tag}/examples/vite-${example})`), name + ': ' + example);
+            }
+            assert.ok(packed.includes(`(${repository}/blob/${tag}/RELEASE.md)`), name);
+            assert.ok(packed.includes(`(https://raw.githubusercontent.com/jeddygong/vite-plugin-progress/${tag}/demo.gif)`), name);
+            assert.equal(fs.readFileSync(path.join(cwd, name), 'utf8'), original[i]);
+        }
+    }
+});
+
 test('build removes stale output and packing rejects unexpected files', async t => {
     const { cwd, directory } = fixture(t);
     const dist = path.join(cwd, 'dist');

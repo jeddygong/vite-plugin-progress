@@ -7,7 +7,7 @@ export default defineConfig({
         progress({
             width: 20,
             stream: process.stderr,
-            callback(bar) {
+            async callback(bar) {
                 bar satisfies ProgressBar;
                 const current: number = bar.curr;
                 const total: number = bar.total;

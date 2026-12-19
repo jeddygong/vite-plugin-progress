@@ -4,7 +4,7 @@ Use Node.js 22.12+ and the pnpm version pinned in `package.json`. Run commands f
 
 ## Prepare
 
-Before the release review, move the applicable entries in [CHANGELOG.md](./CHANGELOG.md) from `Unreleased` to the planned version and date. The candidate tarball includes this file.
+Before the release review, move the applicable entries in [CHANGELOG.md](./CHANGELOG.md) from `Unreleased` to the planned version and date. The candidate tarball includes this file. The pack step links both packaged READMEs to the examples, demo and release guide at the selected Git tag.
 
 1. Merge the changes into `main` for a stable release. A prerelease such as `0.1.0-rc.1` can also come from a branch such as `develop`. Start with a clean checkout at the tip of the corresponding branch on `origin`. Verify that `origin` points to the project and has the same fetch and push URL.
 2. Confirm that CI passed for the code you intend to release. Install with `pnpm install --frozen-lockfile`. Run `pnpm release --dry-run` to build, test and check the packed package locally. The compatibility tests install dependencies. This command skips version selection and remote permission checks.
@@ -15,6 +15,8 @@ Run `pnpm audit --prod` and `pnpm audit` to review runtime and development depen
 ## Publish
 
 Run `pnpm release` only when ready to publish. Stable versions use the npm tag `latest` and prereleases use `next`. Choose an npm version such as `0.1.0` or `0.1.0-rc.1`, without a `v` prefix or `+build` suffix. A new version must advance the local manifest. Use **as-is** if the manifest already contains the intended unpublished version.
+
+The version selector normalizes custom entries such as `v0.1.0` and `0.1.0+demo` to `0.1.0`. Review the exact package version and npm tag in the confirmation prompt. Answer **yes** to continue with that version or press Enter to cancel.
 
 The candidate must be unpublished and newer than the current version on its target npm tag. Each tag advances independently. For example, if `latest` is `0.1.0`, the script rejects `0.0.8` even if it was never published. If `next` is `0.2.0-rc.2`, `0.2.0-rc.10` advances it. The script tests the candidate tarball, verifies the remote branch and Git tag, and checks the logged-in account's permissions on `https://registry.npmjs.org/`. [npm package permissions](https://docs.npmjs.com/cli/v11/commands/npm-access/)
 

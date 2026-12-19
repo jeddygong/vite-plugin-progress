@@ -17,7 +17,7 @@ async function waitFor(predicate, message) {
     assert.ok(predicate(), message);
 }
 
-function createFixture(t, logLevel = 'info') {
+function createFixture(t, logLevel = 'info', onComplete) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'progress-watch-'));
     const cache = path.join(root, 'cache', 'vite-plugin-progress');
     const messages = [];
@@ -36,16 +36,16 @@ function createFixture(t, logLevel = 'info') {
         }
     });
 
-    function edit(code) {
+    function edit(code, fileName = 'main.js') {
         // Early Rolldown polling watchers compare mtimes in whole seconds.
         const next = path.join(root, 'next.tmp');
         fs.writeFileSync(next, code);
         modified++;
         fs.utimesSync(next, modified, modified);
-        fs.renameSync(next, path.join(root, 'main.js'));
+        fs.renameSync(next, path.join(root, fileName));
     }
 
-    async function start({ plugins = [], formats = ['es'], outputPlugins, skipWrite = false } = {}) {
+    async function start({ plugins = [], formats = ['es'], outputPlugins, skipWrite, bundlerWatch } = {}) {
         watcher = await build({
             root,
             configFile: false,
@@ -54,14 +54,17 @@ function createFixture(t, logLevel = 'info') {
             logLevel,
             plugins: [progress({
                 stream: { write(text) { messages.push(text); } },
-                callback() { callbacks++; },
+                callback(bar) { callbacks++; return onComplete?.(bar); },
             }), ...plugins],
             build: {
                 // Preserve the output directory across watch cycles and formats.
                 emptyOutDir: false,
                 lib: { entry: 'main.js', formats, fileName: format => format === 'es' ? 'library.mjs' : 'library.cjs' },
-                rollupOptions: outputPlugins ? { output: { plugins: outputPlugins } } : undefined,
-                watch: { skipWrite, chokidar: { usePolling: true, interval: 100 } },
+                [rolldown ? 'rolldownOptions' : 'rollupOptions']: {
+                    ...(outputPlugins && { output: { plugins: outputPlugins } }),
+                    ...(bundlerWatch && { watch: bundlerWatch }),
+                },
+                watch: { ...(skipWrite !== undefined && { skipWrite }), chokidar: { usePolling: true, interval: 100 } },
             },
         });
         // Rolldown watches each output separately and can send END between formats.
@@ -93,9 +96,49 @@ function createFixture(t, logLevel = 'info') {
 
     return {
         root, logger, messages, errors, edit, start, waitForEnd, expectOutcome,
+        waitForBundles: count => waitFor(() => completed >= count, `expected ${count} completed bundles`),
         cacheFile: () => path.join(cache, fs.readdirSync(cache)[0]),
     };
 }
+
+test('watch logs a rejected completion callback once and recovers on the next edit', async t => {
+    const error = new Error('watch completion callback failed');
+    let rejectCallback = false;
+    const project = createFixture(t, 'info', async () => {
+        await new Promise(resolve => setImmediate(resolve));
+        if (rejectCallback) throw error;
+    });
+    const diagnostics = [];
+    project.logger.error = (_message, options) => { diagnostics.push(options?.error); };
+    project.edit('export const value = 1');
+    await project.start();
+    await project.waitForEnd(1);
+    await waitFor(() => project.messages.length > 0, 'the initial callback should settle');
+    await project.expectOutcome(1, 0);
+
+    const cache = project.cacheFile();
+    const previous = fs.readFileSync(cache, 'utf8');
+    fs.utimesSync(cache, 1, 1);
+    const previousTime = fs.statSync(cache).mtimeMs;
+    rejectCallback = true;
+    project.edit('export const value = 2');
+    await project.waitForEnd(2);
+    await waitFor(() => diagnostics.length > 0, 'Vite should receive the callback error');
+    assert.equal(diagnostics.length, 1);
+    assert.equal(diagnostics[0], error);
+    assert.equal(fs.readFileSync(cache, 'utf8'), previous);
+    assert.equal(fs.statSync(cache).mtimeMs, previousTime);
+
+    rejectCallback = false;
+    project.edit('export const value = 3');
+    await project.waitForEnd(3);
+    await waitFor(() => project.messages.length >= 3, 'the recovered build should report success');
+    assert.deepEqual(project.messages.map(message => message.trim()), [
+        'Build successful. Please see dist directory', 'Build failed. Please check the error message',
+        'Build successful. Please see dist directory',
+    ]);
+    assert.ok(fs.statSync(cache).mtimeMs > previousTime);
+});
 
 const failures = [
     ['syntax', false, 'silent'],
@@ -214,6 +257,127 @@ for (const [failure, outputOnly, logLevel, rejectFormat] of failures) {
     });
 }
 
+if (!rolldown) {
+    test('watch reports native Rollup output validation errors and recovers', async t => {
+        const project = createFixture(t);
+        let inlineDynamicImports = false;
+        let resolved;
+        function logPreviousError() {
+            const [previous] = project.errors;
+            if (previous) (this.environment?.logger ?? resolved.logger).error(previous.message, { error: previous });
+        }
+        project.edit('export const value = 1');
+        project.edit('export const second = 2', 'second.js');
+        await project.start({ plugins: [{
+            name: 'set-watch-output-options',
+            configResolved(config) { resolved = config; },
+            options(input) {
+                return { ...input, input: ['main.js', 'second.js'].map(file => path.join(project.root, file)) };
+            },
+            outputOptions(options) {
+                // A plugin can repeat the previous diagnostic during a valid rebuild.
+                logPreviousError.call(this);
+                return { ...options, entryFileNames: '[name].mjs', inlineDynamicImports };
+            },
+            renderStart: { order: 'pre', handler: logPreviousError },
+        }] });
+        await project.waitForEnd(1);
+        await project.expectOutcome(1, 0);
+        const cache = project.cacheFile();
+        const previous = fs.readFileSync(cache, 'utf8');
+        fs.utimesSync(cache, 1, 1);
+        const previousTime = fs.statSync(cache).mtimeMs;
+
+        inlineDynamicImports = true;
+        project.edit('export const value = 2');
+        await project.waitForEnd(2);
+        await project.expectOutcome(1, 1);
+        assert.equal(project.errors[0].code, 'INVALID_OPTION');
+        assert.match(project.errors[0].message, /inlineDynamicImports/);
+        assert.equal(fs.readFileSync(cache, 'utf8'), previous);
+        assert.equal(fs.statSync(cache).mtimeMs, previousTime);
+
+        inlineDynamicImports = false;
+        project.edit('export const value = 3');
+        await project.waitForEnd(3);
+        await project.expectOutcome(2, 1);
+        assert.ok(fs.statSync(cache).mtimeMs > previousTime);
+    });
+}
+
+if (rolldown) {
+    test('repairing an initially broken shared module waits for every format', async t => {
+        const written = [];
+        const completions = [];
+        const project = createFixture(t, 'info', () => { completions.push([...written].sort()); });
+        project.edit('export const value = ;');
+        await project.start({
+            formats: ['es', 'cjs'],
+            plugins: [{ name: 'record-writes', writeBundle({ format }) { written.push(format); } }],
+        });
+        await project.waitForBundles(2);
+        assert.deepEqual(completions, []);
+        assert.equal(project.messages.filter(line => line.startsWith('Build failed')).length, 1);
+        project.edit('export const value = 1');
+        await project.waitForBundles(4);
+        await waitFor(() => completions.length > 0, 'the repaired shared module should complete');
+        assert.deepEqual(completions, [['cjs', 'es']]);
+        assert.equal(project.messages.filter(line => line.startsWith('Build successful')).length, 1);
+    });
+
+    test('multi-format watch completes edits to format-specific dependencies', async t => {
+        const project = createFixture(t);
+        const generated = [];
+        project.edit('export const value = 1');
+        for (const format of ['es', 'cjs']) project.edit('first', format + '.txt');
+        project.edit('first', 'shared.txt');
+        await project.start({
+            formats: ['es', 'cjs'],
+            outputPlugins: [{
+                name: 'watch-format-dependency',
+                generateBundle({ format }) {
+                    this.addWatchFile(path.join(project.root, format + '.txt'));
+                    this.addWatchFile(path.join(project.root, 'shared.txt'));
+                    generated.push(format);
+                    if (fs.readFileSync(path.join(project.root, format + '.txt'), 'utf8') === 'invalid') throw new Error('invalid format input');
+                },
+            }],
+        });
+        await project.waitForBundles(2);
+        await project.expectOutcome(1, 0);
+        const cache = project.cacheFile();
+        for (const [index, format] of ['es', 'cjs', 'es'].entries()) {
+            generated.length = 0;
+            fs.utimesSync(cache, 1, 1);
+            project.edit(String(index), format + '.txt');
+            await project.waitForBundles(3 + index);
+            await project.expectOutcome(2 + index, 0);
+            assert.deepEqual(generated, [format]);
+            assert.ok(fs.statSync(cache).mtimeMs > 1000);
+        }
+        generated.length = 0;
+        project.edit('export const value = 2');
+        await project.waitForBundles(7);
+        await project.expectOutcome(5, 0);
+        assert.deepEqual(generated.sort(), ['cjs', 'es']);
+        generated.length = 0;
+        project.edit('second', 'shared.txt');
+        await project.waitForBundles(9);
+        await project.expectOutcome(6, 0);
+        assert.deepEqual(generated.sort(), ['cjs', 'es']);
+        fs.utimesSync(cache, 1, 1);
+        const mtime = fs.statSync(cache).mtimeMs;
+        project.edit('invalid', 'es.txt');
+        await project.waitForBundles(10);
+        await project.expectOutcome(6, 1);
+        assert.equal(fs.statSync(cache).mtimeMs, mtime);
+        project.edit('repaired', 'es.txt');
+        await project.waitForBundles(11);
+        await project.expectOutcome(7, 1);
+        assert.ok(fs.statSync(cache).mtimeMs > mtime);
+    });
+}
+
 test('recoverable filesystem diagnostics from output plugins leave a watch build successful', async t => {
     const project = createFixture(t);
     const logged = [];
@@ -273,6 +437,21 @@ test('watch with skipWrite reports in-memory successes and keeps its cache acros
     assert.ok(!fs.existsSync(path.join(project.root, 'dist', 'library.mjs')));
     assert.equal(project.messages.at(-1), 'Build successful.\n');
 });
+
+// Only Vite 7 and 8 carry a nested watch option through when build.watch omits it.
+for (const [skipWrite, expectedWrite] of [[undefined, /^[56]\./.test(version)], [false, true]]) {
+    test(`watch uses the effective bundler skipWrite when build.watch.skipWrite is ${skipWrite}`, async t => {
+        const project = createFixture(t);
+        project.edit('export const value = 1');
+        await project.start({ bundlerWatch: { skipWrite: true }, skipWrite });
+        await project.waitForEnd(1);
+        const output = path.join(project.root, 'dist', 'library.mjs');
+        assert.equal(fs.existsSync(output), expectedWrite);
+        await project.expectOutcome(1, 0);
+        assert.equal(project.messages[0], expectedWrite ? 'Build successful. Please see dist directory\n' : 'Build successful.\n');
+        assert.ok(JSON.parse(fs.readFileSync(project.cacheFile(), 'utf8')).cacheTransformCount > 0);
+    });
+}
 
 function gate() {
     let release;

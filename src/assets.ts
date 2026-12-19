@@ -4,6 +4,7 @@ import { wrapHooks } from './hooks';
 // errors to closeBundle. Assets awaiting a source aren't in the bundle yet.
 interface EmissionContext {
     emitFile(file: { type: string; source?: unknown; fileName?: string }): string;
+    getModuleInfo(id: string): unknown;
 }
 
 const inputHooks = [
@@ -17,28 +18,36 @@ const hooks = [
 ];
 
 export function createAssetTracker() {
-    const input = new Set<string>();
-    const output = new Set<string>();
+    // Rollup binds getModuleInfo to the graph and shares it across that graph's
+    // plugin contexts, including output plugins shared by concurrent workers.
+    const graphs = new WeakMap<EmissionContext['getModuleInfo'], { input: Set<string>; output: Set<string> }>();
     const contexts = new WeakMap<EmissionContext, EmissionContext>();
+    const outputContexts = new WeakMap<EmissionContext, EmissionContext>();
 
     // Keep the original plugin and Rollup context intact, including hook options
     // and the transform hook's separate emitFile implementation.
     const track = wrapHooks<EmissionContext>(hooks, (handler, name) => {
-        const references = inputHooks.includes(name) ? input : output;
+        const inputHook = inputHooks.includes(name);
+        const proxies = inputHook ? contexts : outputContexts;
         return function (...args) {
-            let context = contexts.get(this);
+            let context = proxies.get(this);
             if (!context) {
                 const emitFile: EmissionContext['emitFile'] = file => {
                     const id = this.emitFile(file);
                     if (file.type === 'asset' && file.source === undefined && file.fileName === undefined) {
-                        references.add(id);
+                        let references = graphs.get(this.getModuleInfo);
+                        if (!references) {
+                            references = { input: new Set(), output: new Set() };
+                            graphs.set(this.getModuleInfo, references);
+                        }
+                        (inputHook ? references.input : references.output).add(id);
                     }
                     return id;
                 };
                 context = new Proxy(this, {
                     get: (target, key) => key === 'emitFile' ? emitFile : Reflect.get(target, key),
                 });
-                contexts.set(this, context);
+                proxies.set(this, context);
             }
             return handler.apply(context, args);
         };
@@ -46,13 +55,12 @@ export function createAssetTracker() {
 
     return {
         track,
-        reset() {
-            input.clear();
-            output.clear();
-        },
         // An input asset needs a source in every format. Assets created while
         // rendering belong only to the current output.
-        ready(context: { getFileName(id: string): string }) {
+        ready(context: { getFileName(id: string): string; getModuleInfo(id: string): unknown }) {
+            const references = graphs.get(context.getModuleInfo);
+            if (!references) return true;
+            const { input, output } = references;
             try {
                 for (const id of input) context.getFileName(id);
                 for (const id of output) context.getFileName(id);

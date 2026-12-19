@@ -5,9 +5,14 @@ import colors from 'picocolors';
 import progress from 'progress';
 import { createAssetTracker } from './assets';
 import { getCacheData, getCachePath, setCacheData } from './cache';
-import { wrapHooks } from './hooks';
+import { mapPlugins, wrapHooks } from './hooks';
 import { watchClose } from './watch-close';
-import { isWriteError, observeWriteErrors, withErrorLogger } from './watch-logger';
+import { watchInputs } from './watch-inputs';
+import {
+    legacyWorkerSetup, observeWorkerOutput, prepareLegacyWorkers, registerLegacyWorkerSetup,
+    workerAssets, workerOutputGenerated,
+} from './worker';
+import { isWriteError, observeWatchErrors, withErrorLogger } from './watch-logger';
 
 type ProgressTokens = Record<string, unknown>;
 
@@ -91,13 +96,13 @@ interface PluginOptions {
     clear?: boolean | undefined;
 
     /**
-     * Called once per successful environment build, including watch rebuilds.
+     * Called after all outputs finish. Returned promises settle before the success report.
      */
-    callback?: ((bar: ProgressBar) => void) | undefined;
+    callback?: ((bar: ProgressBar) => unknown) | undefined;
 }
 
 // node-progress writes a newline on completion even for non-terminal streams.
-// Keep its callback and progress object intact when the bar is hidden.
+// Give the completion callback a usable progress bar even when output is hidden.
 const quietStream = Object.assign(new Writable({
     write(_chunk, _encoding, done) { done(); },
 }), {
@@ -202,6 +207,12 @@ export default function viteProgressBar(options: PluginOptions = {}) {
         return build;
     }
 
+    const environmentSetup: Plugin = {
+        ...legacy.setup,
+        applyToEnvironment(environment) {
+            return environmentBuild(environment).setup;
+        },
+    };
     const plugin = {
         ...legacy.hooks,
         enforce: 'pre' as const,
@@ -210,36 +221,54 @@ export default function viteProgressBar(options: PluginOptions = {}) {
             order: 'post' as const,
             handler(config: BuildConfig) {
                 const resolved = config as ResolvedConfig & { mainConfig?: ResolvedConfig };
+                const plugins = resolved.plugins as Plugin[];
+                if (!('environments' in config) && !resolved.isWorker) {
+                    // Vite 5 runs the resolved plugins directly. Give each caller its
+                    // own build hooks even when concurrent configs share this plugin.
+                    // A wrapper can delegate to the original hooks. Keep that whole
+                    // set together: a delegated hook still closes over the original state.
+                    const index = plugins.findIndex(entry => Reflect.get(entry, legacyWorkerSetup) === legacy.setup &&
+                        Object.entries(legacy.hooks).every(([key, hook]) => key === 'name' || Reflect.get(entry, key) === hook));
+                    const build = index >= 0 ? createBuildPlugin(options) : legacy;
+                    build.configure(resolved, 'client', 'legacy');
+                    prepareLegacyWorkers(resolved.worker);
+                    if (index >= 0) {
+                        const original = plugins[index];
+                        const scoped = { ...original, ...build.hooks, name: original.name };
+                        plugins[index] = Object.setPrototypeOf(scoped, Object.getPrototypeOf(original));
+                    }
+                    plugins.push(build.setup);
+                    return;
+                }
                 // The bundler selects options hooks before calling any of them.
                 // Register after the resolved plugins so post options can add hooks
                 // before we install the completion plugin.
-                const setup: Plugin = {
-                    ...legacy.setup,
-                    applyToEnvironment(environment) {
-                        return environmentBuild(environment).setup;
-                    },
-                };
                 // Vite 5 and 6 expose the parent list in a worker's configResolved.
-                // The worker's own options hook handles that case.
+                // Install their worker setup when the actual worker list is available.
                 if (!resolved.isWorker || resolved.plugins !== resolved.mainConfig?.plugins) {
-                    (resolved.plugins as Plugin[]).push(setup);
+                    plugins.push(environmentSetup);
                 }
-                // Vite 5 runs the top-level plugin directly.
-                if (!('environments' in config)) {
-                    legacy.configure(resolved, 'client', resolved.isWorker ? 'worker' : 'legacy');
-                }
+                // A Vite 5 worker's resolved config exposes its parent's list.
+                if (!('environments' in config)) legacy.configure(resolved, 'client', 'legacy');
             },
         },
         applyToEnvironment(environment: BuildEnvironment) {
             // A builder may reuse the top-level plugin for concurrent environments.
-            return environmentBuild(environment).hooks;
+            const build = environmentBuild(environment);
+            const config = environment.config as ResolvedConfig;
+            // Vite 6 exposes the real worker list here, after configResolved.
+            if (config.isWorker && !config.plugins.includes(environmentSetup) && !config.plugins.includes(build.setup)) {
+                (config.plugins as Plugin[]).push(build.setup);
+            }
+            return build.hooks;
         },
     };
+    registerLegacyWorkerSetup(plugin, legacy.setup);
     return plugin satisfies Plugin;
 }
 
 function createBuildPlugin(options: PluginOptions) {
-    const { format, srcDir, total = 100, curr = 0, width = 40, renderThrottle = 16, ...barOptions } = options;
+    const { format, srcDir, callback, total = 100, curr = 0, width = 40, renderThrottle = 16, ...barOptions } = options;
     const stream = barOptions.stream || process.stderr;
     const ticks = Number.isSafeInteger(total) && total > 0 ? total : 100;
     const settings = {
@@ -252,12 +281,14 @@ function createBuildPlugin(options: PluginOptions) {
         renderThrottle: Number.isFinite(renderThrottle) && renderThrottle >= 0 ? renderThrottle : 16,
     };
 
-    function newRound(id: number) {
+    let sequence = 0;
+    function newRound(expectedCloses = 1) {
         return {
-            id,
+            id: ++sequence,
             bar: undefined as progress | undefined,
-            inputs: new Set<object>(),
+            started: false,
             closed: 0,
+            expectedCloses,
             outputDirs: new Set<string>(),
             generators: new Map<string, number>(),
             diskWrites: new Map<string, string>(),
@@ -268,21 +299,29 @@ function createBuildPlugin(options: PluginOptions) {
             chunkCount: 0,
             sourceCount: 0,
             pendingChecks: 0,
+            outputsAwaitingRender: 0,
             outputComplete: false,
+            workerOutput: undefined as object | undefined,
         };
     }
     type Round = ReturnType<typeof newRound>;
-    let round = newRound(0);
+    let round = newRound();
     let lastCached = 0;
     let legacyCacheRoot: string | undefined;
     let sourceDirectory: string;
     let cachePath: string;
+    let cacheForInput: (options: object) => string;
     let outDir: string;
     let resolvedOutDir: string;
     let outputBase: string;
     let logLevel: string;
+    let buildLogger: ResolvedConfig['logger'];
     let watching = false;
-    let watchFormats = 1;
+    let worker: ResolvedConfig['worker'] | undefined;
+    let standalonePlugins: WeakSet<object> | undefined;
+    let unobservedWorkerPlugins = false;
+    const createWatchTask = watchInputs(newRound);
+    const formatRounds = new WeakMap<object, Round>();
     let rolldownWatch = false;
     let skipOutputs = false;
     let assets: ReturnType<typeof createAssetTracker> | undefined;
@@ -295,7 +334,7 @@ function createBuildPlugin(options: PluginOptions) {
     function completeOutput(target: 'memory' | 'disk', context: Rolldown.PluginContext) {
         round.pendingChecks--;
         if (round.pendingChecks !== 0) return;
-        if (target === 'memory' && assets && !assets.ready(context)) return;
+        if (target === 'memory' && !worker && assets && !assets.ready(context)) return;
         round.outputComplete = true;
         updateProgress(phase.finalize);
     }
@@ -330,7 +369,10 @@ function createBuildPlugin(options: PluginOptions) {
                         }
                     }
                     updateProgress(phase.write);
-                } else completeOutput('memory', this);
+                } else {
+                    if (worker) round.workerOutput = output;
+                    completeOutput('memory', this);
+                }
             },
         },
         writeBundle: {
@@ -362,12 +404,16 @@ function createBuildPlugin(options: PluginOptions) {
     // Vite's watcher closes successful bundles only. Observe errors in the same round.
     const watchOutputs = observeHookFailures(['generateBundle', 'writeBundle']);
     // Rollup's outputOptions hook is synchronous, including its error path.
+    let activeOutputOptionsHooks = 0;
     const watchOutputOptions = wrapHooks(['outputOptions'], handler => function (...args) {
+        activeOutputOptionsHooks++;
         try {
             return handler.apply(this, args);
         } catch (error) {
             finishBuild(false);
             throw error;
+        } finally {
+            activeOutputOptionsHooks--;
         }
     });
     const trackLog = wrapHooks(['onLog'], observeLog);
@@ -402,35 +448,46 @@ function createBuildPlugin(options: PluginOptions) {
         }
     }
 
-    function configure(config: ResolvedConfig, environment: string, mode: 'legacy' | 'worker' | 'environment') {
+    function configure(config: ResolvedConfig, environment: string, mode: 'legacy' | 'environment') {
         const { root, cacheDir, build, logLevel: level } = config;
         sourceDirectory = path.join(path.resolve(root, srcDir || 'src'), path.sep).replaceAll('\\', '/');
-        cachePath = getCachePath(root, cacheDir, environment);
-        legacyCacheRoot = environment === 'client' ? root : undefined;
+        // Even Vite 5.0 exposes the worker entry in the normalized bundler
+        // input. Its resolved Vite config does not yet have a bundleChain.
+        cacheForInput = options => getCachePath(root, cacheDir, environment, config.isWorker ? Reflect.get(options, 'input') : undefined);
+        legacyCacheRoot = !config.isWorker && environment === 'client' ? root : undefined;
         outDir = build.outDir;
         resolvedOutDir = path.resolve(root, outDir);
         logLevel = level ?? 'info';
-        watching = !!build.watch;
+        buildLogger = config.logger;
+        worker = config.isWorker ? config.worker : undefined;
+        standalonePlugins = worker && mode === 'legacy' ? new WeakSet() : undefined;
+        watching = !worker && !!build.watch;
         rolldownWatch = watching && !!build.rolldownOptions;
-        skipOutputs = !!build.watch && build.watch.skipWrite === true && !rolldownWatch;
         if (watching && mode !== 'environment') {
             // Vite 5 uses the resolved logger directly.
             const logger = config.logger;
-            Object.assign(config, { logger: withErrorLogger(logger, observeWriteErrors(logger, watchDiskError)) });
+            Object.assign(config, { logger: withErrorLogger(logger, observeWatchErrors(logger, watchOutputError)) });
         }
 
         // Rolldown rejects missing sources at emitFile. Disk builds already
         // wait for writeBundle, which runs after Rollup validates assets.
+        if (worker) {
+            assets = build.rolldownOptions ? undefined : workerAssets;
+            return;
+        }
         assets = build.write === false && !build.rolldownOptions ? createAssetTracker() : undefined;
         if (mode === 'legacy') prepareLegacyOutputs(build, trackOutputs);
         else trackOutputs(build.rolldownOptions ?? build.rollupOptions);
     }
 
     let watchLogger: ResolvedConfig['logger'] | undefined;
-    function watchDiskError(error: unknown) {
-        // Watchers skip renderError and closeBundle if the native write fails.
-        // Vite forwards this diagnostic and its original error to the build logger.
-        if (round.bar && isWriteError(error, round.diskWrites.values())) finishBuild(false);
+    function watchOutputError(error: unknown) {
+        if (!round.bar) return;
+        // Rollup can reject normalized options before renderStart, without any
+        // error hook. Vite forwards its watcher ERROR to the build logger.
+        const invalidOptions = round.outputsAwaitingRender > 0 && activeOutputOptionsHooks === 0 &&
+            error instanceof Error && error.name === 'RollupError' && Reflect.get(error, 'code') === 'INVALID_OPTION';
+        if (invalidOptions || isWriteError(error, round.diskWrites.values())) finishBuild(false);
     }
 
     const completion: Plugin = {
@@ -440,14 +497,26 @@ function createBuildPlugin(options: PluginOptions) {
             order: 'post',
             sequential: true,
             handler(error) {
-                finishBuild(!error && round.pendingChecks === 0 && round.outputComplete);
+                const generated = !worker || workerOutputGenerated(round.workerOutput);
+                const complete = !error && generated && round.pendingChecks === 0 && round.outputComplete;
+                if (complete && unobservedWorkerPlugins && round.bar) {
+                    // Later options hooks can add a post close or an asset that Rollup
+                    // validates after generateBundle. Neither error reaches closeBundle.
+                    round.bar.terminate();
+                    round.bar = undefined;
+                    if (logLevel === 'info' || logLevel === 'warn') {
+                        stream.write('Worker result unconfirmed. Enable progress in the parent Vite 5 build to track dynamically added plugins.\n');
+                    }
+                    return;
+                }
+                return finishBuild(complete);
             },
         },
     };
 
     function formatClosed(current: Round) {
-        if (++current.closed === watchFormats) {
-            finishBuild(current.pendingChecks === 0 && (current.outputComplete || skipOutputs), current);
+        if (++current.closed === current.expectedCloses) {
+            return finishBuild(current.pendingChecks === 0 && (current.outputComplete || skipOutputs), current);
         }
     }
 
@@ -465,7 +534,13 @@ function createBuildPlugin(options: PluginOptions) {
     }
 
     type LogHook = (...args: never[]) => void;
-    type BuildInput = { plugins?: unknown; output?: unknown; onLog?: LogHook; onwarn?: LogHook };
+    type BuildInput = {
+        plugins?: unknown;
+        output?: unknown;
+        watch?: false | { skipWrite?: boolean | undefined; onInvalidate?(id: string): void } | undefined;
+        onLog?: LogHook;
+        onwarn?: LogHook;
+    };
     const setupMarker = Symbol();
     const setup = {
         name: 'vite-plugin-progress:setup',
@@ -474,22 +549,70 @@ function createBuildPlugin(options: PluginOptions) {
         options: {
             order: 'post' as const,
             handler<T extends BuildInput>(input: T): T {
+                // Vite 7 merges rollupOptions.watch with build.watch; Vite 5–6 replace it.
+                // Rollup skips output hooks entirely, whereas Rolldown still generates in memory.
+                skipOutputs = watching && !rolldownWatch && !!input.watch && input.watch.skipWrite === true;
+                // Vite reads the shared worker output after resolving the worker's plugins.
+                if (worker) observeWorkerOutput(worker.rolldownOptions ?? worker.rollupOptions, !!assets);
                 // Vite has expanded library formats into concrete outputs here.
-                if (rolldownWatch && Array.isArray(input.output)) watchFormats = input.output.length;
-                assets?.reset();
-                const closing = watching ? watchClose(() => round, current => finishBuild(false, current), formatClosed) : undefined;
-                const original = (closing?.track ?? trackClose)(trackPlugins(input.plugins));
+                const task = rolldownWatch && Array.isArray(input.output) && input.output.length > 1 ? createWatchTask() : undefined;
+                const watch = input.watch;
+                let taskRound: Round | undefined;
+                const closing = watching ? watchClose(() => taskRound ?? round, current => finishBuild(false, current), formatClosed) : undefined;
+                const start = {
+                    name: 'vite-plugin-progress:output-start',
+                    ...closing?.start,
+                    ...(watching && !rolldownWatch && {
+                        renderStart: { order: 'pre' as const, handler() { round.outputsAwaitingRender--; } },
+                    }),
+                    ...(task && {
+                        buildStart: { order: 'pre' as const, handler(input: { cwd?: string }) {
+                            taskRound = round = task.begin(input);
+                            formatRounds.set(input, taskRound);
+                        } },
+                        // Even a module that fails to parse remains watched for a repair.
+                        buildEnd(this: { getModuleIds(): Iterable<string> }) { task.modules(this.getModuleIds()); },
+                    }),
+                    // Even an earlier user plugin with order: 'pre' can reject a
+                    // later format before renderStart. Invalidate the prior output first.
+                    outputOptions: {
+                        order: 'pre' as const,
+                        handler() {
+                            round.outputComplete = false;
+                            if (watching && !rolldownWatch) round.outputsAwaitingRender++;
+                        },
+                    },
+                };
+                const tracked = trackPlugins(input.plugins);
+                const original = (closing?.track ?? trackClose)(task ? task.track(tracked) : tracked);
                 const plugins = Array.isArray(original) ? original : [original];
+                const end = closing ? {
+                    ...completion, closeBundle: closing.end,
+                    ...(task && { outputOptions: {
+                        order: 'post' as const,
+                        handler(output: Rolldown.OutputOptions) {
+                            if (output.plugins) return { ...output, plugins: task.track(output.plugins) };
+                        },
+                    } }),
+                } : completion;
+                const configured = [start, ...plugins, end];
+                const known = standalonePlugins;
                 return {
                     ...input,
-                    plugins: closing
-                        ? [closing.start, ...plugins, { ...completion, closeBundle: closing.end }]
-                        : [...plugins, completion],
+                    ...(task && watch && { watch: { ...watch, onInvalidate(id: string) {
+                        task.invalidate(id);
+                        watch.onInvalidate?.(id);
+                    } } }),
+                    plugins: known ? mapPlugins(configured, plugin => {
+                        known.add(plugin);
+                        return plugin;
+                    }) : configured,
                     ...(assets && input.onLog && { onLog: observeLog(input.onLog) }),
                     ...(assets && input.onwarn && { onwarn: observeLog(input.onwarn) }),
                 };
             },
         },
+
     } satisfies Plugin & Record<typeof setupMarker, true>;
 
     const hooks = {
@@ -499,7 +622,10 @@ function createBuildPlugin(options: PluginOptions) {
             order: 'post' as const,
             handler<T extends BuildInput>(input: T) {
                 // Legacy worker builds do not expose their plugin list to configResolved.
-                if (Array.isArray(input.plugins) && input.plugins.some(plugin => plugin?.[setupMarker])) return;
+                if (Array.isArray(input.plugins) && input.plugins.some(plugin => plugin?.[setupMarker])) {
+                    standalonePlugins = undefined;
+                    return;
+                }
                 return setup.options.handler(input);
             },
         },
@@ -510,22 +636,20 @@ function createBuildPlugin(options: PluginOptions) {
          */
         buildStart(this: unknown, input: object) {
             if (!watching && round.bar) return;
+            const known = standalonePlugins;
+            if (known) unobservedWorkerPlugins = (input as { plugins: Plugin[] }).plugins.some(plugin => !known.has(plugin));
             // In Vite 7+ applyToEnvironment receives a preliminary environment.
             // buildStart exposes the actual watcher environment and its logger.
             const logger = (this as { environment?: { logger: ResolvedConfig['logger'] } }).environment?.logger;
             if (watching && logger && logger !== watchLogger) {
-                logger.error = observeWriteErrors(logger, watchDiskError);
+                logger.error = observeWatchErrors(logger, watchOutputError);
                 watchLogger = logger;
             }
-            // Rolldown has one watcher input per format. A repeat input starts a
-            // fresh logical build even when the previous close is still pending.
-            if (round.id && rolldownWatch && round.inputs.size < watchFormats && !round.inputs.has(input)) {
-                round.inputs.add(input);
-                return;
-            }
-            round = newRound(round.id + 1);
-            round.inputs.add(input);
+            round = formatRounds.get(input) ?? newRound();
+            if (round.started) return;
+            round.started = true;
             round.interactive = logLevel === 'info' && canRedraw(stream);
+            cachePath = cacheForInput(input);
             Object.assign(round, getCacheData(cachePath, legacyCacheRoot));
             const columns = stream.columns ?? 80;
             const template = format || defaultFormat(columns, round.cacheTransformCount + round.cacheChunkCount > 0);
@@ -584,14 +708,6 @@ function createBuildPlugin(options: PluginOptions) {
             finishBuild(false);
         },
 
-        // A later output can fail in outputOptions before reaching renderStart.
-        outputOptions: {
-            order: 'pre' as const,
-            handler() {
-                round.outputComplete = false;
-            },
-        },
-
         renderStart() {
             updateProgress(phase.render);
         },
@@ -621,28 +737,48 @@ function createBuildPlugin(options: PluginOptions) {
     /**
      * Report one outcome per build even when multiple hooks report the same failure.
      * @param success Whether every output completed.
-     * @returns Nothing.
      */
-    function finishBuild(success: boolean, current = round): void {
+    function finishBuild(success: boolean, current = round) {
         if (!current.bar) return;
         const currentBar = current.bar;
         current.bar = undefined;
 
-        if (!success) {
-            currentBar.terminate();
-            if (logLevel !== 'silent') {
-                const message = 'Build failed. Please check the error message';
-                stream.write((current.interactive ? colors.red(colors.bold(message)) : message) + '\n');
+        if (!success) return reportFailure(currentBar, current);
+        return completeBuild(currentBar, current);
+    }
+
+    function reportFailure(bar: progress, current: Round) {
+        bar.terminate();
+        if (logLevel !== 'silent') {
+            const message = 'Build failed. Please check the error message';
+            stream.write((current.interactive ? colors.red(colors.bold(message)) : message) + '\n');
+        }
+    }
+
+    async function completeBuild(bar: progress, current: Round) {
+        if (callback) {
+            // Keep the callback's completed bar and receiver. Render 100% only
+            // once the callback has accepted this build.
+            bar.curr = bar.total;
+            bar.complete = true;
+            try {
+                await callback.call(bar, bar);
+            } catch (error) {
+                reportFailure(bar, current);
+                if (!watching) throw error;
+                // Vite starts a watch result's close without awaiting the promise.
+                // Deliver the original diagnostic through Vite and allow the next edit.
+                const diagnostic = error instanceof Error ? error : new Error(String(error), { cause: error });
+                buildLogger.error(diagnostic.message, { error: diagnostic });
+                return;
             }
-            return;
         }
 
+        bar.update(1, tokens(current));
         if (current.id > lastCached) {
             lastCached = current.id;
             setCacheData(cachePath, { cacheTransformCount: current.transformCount, cacheChunkCount: current.chunkCount });
         }
-        // update(1) terminates the bar and invokes the user's callback.
-        currentBar.update(1, tokens(current));
         if (logLevel !== 'info') return;
         const directories = [...current.outputDirs].sort();
         let message = 'Build successful.';

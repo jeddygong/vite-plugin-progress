@@ -39,7 +39,7 @@ function fixture(t) {
         callback() { callbacks++; },
     };
 
-    function run({ banner = '', validationError, warningHook = 'onwarn' } = {}) {
+    function run({ banner = '', validationError, warningHook = 'onwarn', outputPlugins, withProgress = true } = {}) {
         messages.length = 0;
         warnings.length = 0;
         function receiveWarning(warning, forward) {
@@ -48,7 +48,7 @@ function fixture(t) {
             if (validationError) throw validationError;
             return forward(warning);
         }
-        const plugins = [progress(options)];
+        const plugins = withProgress ? [progress(options)] : [];
         let diagnostics = {};
         if (warningHook === 'onwarn') diagnostics = { onwarn: receiveWarning };
         if (warningHook === 'onLog') diagnostics = {
@@ -76,7 +76,7 @@ function fixture(t) {
                 target: 'esnext',
                 lib: { entry, formats: ['es'], fileName: 'library' },
                 rollupOptions: {
-                    output: supportsOutputValidation ? { banner, validate: true } : { banner },
+                    output: { banner, plugins: outputPlugins, ...(supportsOutputValidation && { validate: true }) },
                     ...diagnostics,
                 },
             },
@@ -93,6 +93,31 @@ test('a valid in-memory output completes without writing a bundle', async t => {
     assert.deepEqual(project.warnings, []);
     assert.equal(project.callbacks(), 1);
     assert.equal(project.messages.filter(text => text.trim() === '100%').length, 1);
+    assert.match(project.messages.join(''), /Build successful/);
+    assert.equal(fs.existsSync(path.join(project.root, 'dist')), false);
+});
+
+test('write: false preserves private getters on a reusable third-party output plugin', async t => {
+    const project = fixture(t);
+    let calls = 0;
+    class EmitAsset {
+        #name = 'third-party-output-plugin';
+        get name() { return this.#name; }
+        generateBundle() {
+            calls++;
+            this.emitFile({ type: 'asset', fileName: 'notes.txt', source: 'from the output plugin' });
+        }
+    }
+    const outputPlugins = [Object.freeze(new EmitAsset())];
+    const baseline = await project.run({ outputPlugins, withProgress: false });
+    const result = await project.run({ outputPlugins });
+    function files(buildResult) {
+        const { output } = Array.isArray(buildResult) ? buildResult[0] : buildResult;
+        return output.map(file => [file.fileName, file.type === 'chunk' ? file.code : file.source]);
+    }
+    assert.deepEqual(files(result), files(baseline));
+    assert.equal(calls, 2);
+    assert.equal(project.callbacks(), 1);
     assert.match(project.messages.join(''), /Build successful/);
     assert.equal(fs.existsSync(path.join(project.root, 'dist')), false);
 });

@@ -6,6 +6,9 @@ import test from 'node:test';
 import { build, createLogger, version } from 'vite';
 import progress from 'vite-plugin-progress';
 
+// Rollup in Vite 5–7 supports output.validate and emits CHUNK_INVALID after generateBundle.
+const supportsOutputValidation = Number(version.split('.')[0]) < 8;
+
 function fixture(t) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vite-progress-validation-'));
     const cacheDir = path.join(root, 'cache');
@@ -73,7 +76,7 @@ function fixture(t) {
                 target: 'esnext',
                 lib: { entry, formats: ['es'], fileName: 'library' },
                 rollupOptions: {
-                    output: { banner, validate: true },
+                    output: supportsOutputValidation ? { banner, validate: true } : { banner },
                     ...diagnostics,
                 },
             },
@@ -94,8 +97,7 @@ test('a valid in-memory output completes without writing a bundle', async t => {
     assert.equal(fs.existsSync(path.join(project.root, 'dist')), false);
 });
 
-// Rollup (Vite 5–7) emits CHUNK_INVALID after generateBundle. Rolldown uses different diagnostics.
-if (Number(version.split('.')[0]) < 8) {
+if (supportsOutputValidation) {
     for (const warningHook of ['onwarn', 'onLog', 'plugin onLog']) {
         test(`an in-memory output validation error thrown by ${warningHook} preserves the previous successful build`, async t => {
             const project = fixture(t);

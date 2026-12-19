@@ -22,6 +22,14 @@
 
 如果 Vite 5.0.0 配合新版 `@types/node` 报 `FSWatcher` 类型错误，建议升级到 Vite 5.4.21。5.0.0 的测试使用 TypeScript 5.3.3 和 `@types/node` 18.17.19。
 
+## 从 0.0.7 迁移
+
+- **运行环境**　Node.js 最低版本从 14 提高到 18。请按上表选用 Vite 5、6.4+、7.3+ 或 8。使用 Vite 7 或 8 时，Node.js 20.x 至少需要 20.19，也可以使用 22.12 及以上版本。
+- **日志**　插件保留 Vite 的 `logLevel`。默认的 `info` 在交互式终端显示进度条，在 CI 或重定向时每个环境每轮只输出一行结果。`warn` 和 `error` 只提示失败，`silent` 关闭插件输出。
+- **输出目录**　成功提示会列出去重后的实际写入目录，包括 `output.dir` 覆盖的路径。`build.write: false` 时不显示目录。
+- **缓存**　计数按项目和环境分开写入 `<cacheDir>/vite-plugin-progress/`，失败时保留上次成功记录。Vite 5 和客户端构建缺少新缓存时会尝试读取项目下的 `node_modules/.progress/index.json`，无需手动迁移。
+- **回调**　每个环境的全部输出成功后调用一次 `callback(bar)`，watch 重建也遵循此规则。失败的环境不会触发回调。TypeScript 可直接推断 `bar.curr`、`bar.total` 和 `bar.complete`，也可从插件导入 `ProgressBar` 类型。
+
 ## 安装和使用
 
 在已有 Vite 项目中任选一条命令安装。
@@ -72,7 +80,7 @@ export default {
 | 选项 | 默认值 | 说明 |
 | --- | --- | --- |
 | `srcDir` | `src` | 首次估算时优先统计该目录中的模块。支持相对于 Vite `root` 的路径或绝对路径。 |
-| `format` | 内置格式 | 显示进度条、百分比和用时。有历史数据时还会显示模块和 chunk 数量。 |
+| `format` | 内置格式 | 优先显示进度条和百分比。列宽足够时显示用时，有历史数据时还会显示模块和 chunk 数量。自定义格式保持原样。 |
 | `width` | `40` | 进度条的最大列数。 |
 | `complete` / `incomplete` | `█` / `░` | 已完成和未完成部分的字符。 |
 | `head` | 与 `complete` 相同 | 已完成部分的末尾字符。 |
@@ -80,7 +88,7 @@ export default {
 | `renderThrottle` | `16` | 两次刷新间的最短毫秒数。设为 `0` 关闭节流。 |
 | `clear` | `false` | 结束时清除进度条所在行。 |
 | `stream` | `process.stderr` | 插件的输出流。 |
-| `callback` | 无 | 每轮构建成功后调用一次，参数为进度条实例。 |
+| `callback` | 无 | 每个环境每轮构建成功后调用一次，参数为该环境的进度条实例。 |
 
 `format` 支持 [node-progress](https://github.com/tj/node-progress#tokens) 的 `:bar`、`:current`、`:total`、`:percent`、`:elapsed`、`:eta` 和 `:rate`。用时和预计剩余时间以秒为单位。`:transformCur` 和 `:chunkCur` 表示本轮的模块转换次数和 chunk 数量，`:transformTotal` 和 `:chunkTotal` 表示上次成功构建的计数，没有记录时为 0。
 
@@ -94,9 +102,15 @@ export default {
 
 运行 `pnpm exec vite build --watch` 后，每轮构建都会重新计数。所有产物处理完毕后才会显示 100% 并调用一次回调。失败时保留上次成功的计数，修复文件后可以继续构建。
 
+Vite 8 可能会分别重建各个库格式。如果多个格式写到同一个目录，重建时发现之前生成的文件被清除，可以在 watch 模式下设置 `build.emptyOutDir: false`，并在启动监听前自行清理旧产物。插件不会改动这个选项。
+
+**客户端和 SSR 同时构建时，回调执行几次？**
+
+Vite 6～8 的构建环境各自维护进度和缓存。客户端和 SSR 都成功时，`callback` 会执行两次。只有客户端成功时，回调只执行一次。同一环境输出多种格式时，所有格式都成功后才调用一次。并行构建时，回调顺序取决于各环境的完成时间。
+
 **首次构建如何估算进度？缓存损坏怎么办？**
 
-插件根据 Vite 实际转换的模块估算进度，无需扫描源码目录。构建成功后，计数按项目 `root` 分开保存在 `<cacheDir>/vite-plugin-progress/<hash>.json`。升级后如果没有新缓存，插件会尝试读取项目里的 `node_modules/.progress/index.json`。缓存缺失、损坏或无法写入都不会阻止构建。
+插件根据 Vite 实际转换的模块估算进度，无需扫描源码目录。构建成功后，计数按项目 `root` 和环境分开保存在 `<cacheDir>/vite-plugin-progress/<hash>.json`。缓存缺失、损坏或无法写入都不会阻止构建。
 
 ## 示例与测试
 
@@ -116,9 +130,10 @@ pnpm run example:vanilla
 | [Vue 3](./examples/vite-vue3) | 8.4.1 | `pnpm run example:vue3` |
 | [Vue 2](./examples/vite-vue2) （旧项目） | 5.4.21 | `pnpm run example:vue2` |
 
-- `pnpm run check` 执行 ESLint、类型检查、插件构建和本地 Vite 构建测试。
+- `pnpm run check` 执行 ESLint、类型检查、插件构建、构建残留清理与打包校验、Vite 构建与 watch 测试，并在离线模拟环境中测试发布流程。
 - `pnpm run test:compat` 把插件打包后装进临时项目，验证兼容性表中的 Vite 5～8 版本、ESM 与 CommonJS 类型以及 watch 重建。
 - `pnpm run release:check` 在当前 Node.js 下运行这两组检查，不修改版本号，也不发布。
+- 维护者可参考[发布与恢复说明](./RELEASE.md)。正式版从 `main` 发布，预发布版本使用 `next` 标签。
 
 ## 致谢
 

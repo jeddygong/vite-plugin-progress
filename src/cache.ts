@@ -7,16 +7,17 @@ interface BuildCounts {
     cacheChunkCount: number;
 }
 
-export function getCachePath(root: string, cacheDir: string): string {
-    // Several projects in a workspace can share Vite's cache directory.
-    const key = createHash('sha256').update(root).digest('hex').slice(0, 16);
+export function getCachePath(root: string, cacheDir: string, environment: string): string {
+    // Keep the original single-environment cache for Vite 5 and client builds.
+    const identity = environment === 'client' ? root : `${root}\0${environment}`;
+    const key = createHash('sha256').update(identity).digest('hex').slice(0, 16);
     return path.join(cacheDir, 'vite-plugin-progress', key + '.json');
 }
 
-export function getCacheData(filePath: string, root: string): BuildCounts {
+export function getCacheData(filePath: string, root?: string): BuildCounts {
     try {
         // Reuse counts from the previous plugin version on the first build after upgrading.
-        const source = fs.existsSync(filePath) ? filePath : path.join(root, 'node_modules', '.progress', 'index.json');
+        const source = !root || fs.existsSync(filePath) ? filePath : path.join(root, 'node_modules', '.progress', 'index.json');
         const { cacheTransformCount, cacheChunkCount } = JSON.parse(fs.readFileSync(source, 'utf8'));
         if (Number.isSafeInteger(cacheTransformCount) && cacheTransformCount >= 0 &&
             Number.isSafeInteger(cacheChunkCount) && cacheChunkCount >= 0) {

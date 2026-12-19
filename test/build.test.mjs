@@ -3,8 +3,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { build, createLogger } from 'vite';
+import { stripVTControlCharacters } from 'node:util';
+import * as vite from 'vite';
 import progress from 'vite-plugin-progress';
+
+const { build, createBuilder, createLogger } = vite;
 
 function fixture(t) {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'vite-progress-'));
@@ -18,9 +21,9 @@ function fixture(t) {
     let callbacks = 0;
     const stream = { write(text) { messages.push(text); } };
 
-    function run({ write = true, plugins = [], formats = ['es'], logLevel = 'info', options = {},
-        entry = 'main.js', outDir = 'dist' } = {}) {
-        return build({
+    async function run({ write = true, plugins = [], output, formats = ['es'], logLevel = 'info', options = {},
+        sharedConfig = false, entry = 'main.js', outDir = 'dist', cwd } = {}) {
+        const config = {
             configFile: false,
             logLevel,
             customLogger: createLogger('silent'),
@@ -38,9 +41,18 @@ function fixture(t) {
             build: {
                 write,
                 outDir,
-                lib: { entry, formats, fileName: 'library' },
+                lib: { entry, formats: Array.isArray(output) ? undefined : formats, fileName: 'library' },
+                rollupOptions: output ? { output, ...(cwd && { cwd }) } : undefined,
             },
+        };
+        if (!sharedConfig) return build(config);
+        const builder = await createBuilder({
+            ...config,
+            build: { ...config.build, write: true },
+            builder: { sharedConfigBuild: true },
+            environments: { client: { build: { write } } },
         });
+        return builder.build(builder.environments.client);
     }
 
     return { root, countsDir, messages, stream, run, callbacks: () => callbacks };
@@ -77,6 +89,82 @@ test('a terminal advances through phases without completing early or going backw
     assert.equal(project.callbacks(), 2);
 });
 
+for (const columns of [24, 40, 80, 100, 120, 180]) {
+    test(`the default bar fits ${columns} columns before and after caching`, async t => {
+        const project = terminalFixture(t, 'false');
+        project.stream.columns = columns;
+        for (const warm of [false, true]) {
+            project.messages.length = 0;
+            await project.run({ options: { renderThrottle: 0 } });
+            const frames = project.messages.map(stripVTControlCharacters).filter(line => line.includes('%'));
+            assert.ok(frames.length > 1);
+            for (const frame of frames) {
+                assert.match(frame, /\[[█░]+\] \d+%/, `${columns} columns, warm=${warm}: ${frame}`);
+                assert.ok(frame.length <= columns, frame);
+            }
+            const last = frames.at(-1);
+            assert.match(last, /100%/);
+            if (warm && columns >= 120) assert.match(last, /Transforms: \d+\/\d+ .*Chunks: \d+\/\d+/);
+        }
+    });
+}
+
+test('a narrow terminal keeps the user format and cached count tokens', async t => {
+    const project = terminalFixture(t, 'false');
+    project.stream.columns = 32;
+    await project.run();
+    project.messages.length = 0;
+    await project.run({ options: { format: 'My build :percent :chunkCur/:chunkTotal' } });
+    assert.ok(project.messages.includes('My build 100% 1/1'));
+});
+
+if (createBuilder) {
+    for (const mode of ['serial', 'parallel', 'parallel with SSR failure']) {
+        test(`one progress instance isolates client and SSR builds in ${mode} mode`, async t => {
+            const { root, countsDir, stream, messages } = fixture(t);
+            fs.writeFileSync(path.join(root, 'server.js'), 'export const server = true');
+            const callbacks = [];
+            const plugin = progress({ stream, callback(bar) { callbacks.push(bar); } });
+            const fail = mode === 'parallel with SSR failure';
+            const builder = await createBuilder({
+                configFile: false,
+                root,
+                cacheDir: path.dirname(countsDir),
+                customLogger: createLogger('silent'),
+                plugins: [plugin, {
+                    name: 'delay-server-write',
+                    async writeBundle() {
+                        if (this.environment.name !== 'ssr') return;
+                        await new Promise(resolve => setTimeout(resolve, 50));
+                        if (fail) throw new Error('server failed');
+                    },
+                }],
+                builder: { sharedPlugins: true, sharedConfigBuild: fail },
+                environments: {
+                    client: { build: { outDir: 'web', lib: { entry: 'main.js', formats: ['es'], fileName: 'app' } } },
+                    ssr: { build: { outDir: 'server', ssr: 'server.js' } },
+                },
+            });
+            const { client, ssr } = builder.environments;
+            if (mode === 'serial') {
+                await builder.build(client);
+                await builder.build(ssr);
+            } else {
+                const server = builder.build(ssr);
+                await Promise.all([builder.build(client), fail ? assert.rejects(server, /server failed/) : server]);
+            }
+            const successes = fail ? 1 : 2;
+            assert.equal(callbacks.length, successes);
+            assert.equal(new Set(callbacks).size, successes);
+            assert.equal(fs.readdirSync(countsDir).length, successes);
+            assert.deepEqual(messages.map(line => line.trim()).sort(), [
+                'Build successful. Please see web directory',
+                fail ? 'Build failed. Please check the error message' : 'Build successful. Please see server directory',
+            ].sort());
+        });
+    }
+}
+
 test('failed output never reaches 100% in a terminal', async t => {
     const project = terminalFixture(t, 'false');
     await assert.rejects(project.run({
@@ -95,6 +183,61 @@ test('CI and redirected streams receive one plain summary', async t => {
     await redirected.run({ write: false });
     assert.deepEqual(redirected.messages, ['Build successful.\n']);
 });
+
+test('the summary uses the actual output directory only when writing to disk', async t => {
+    const project = fixture(t);
+    const dir = path.join(project.root, 'artifacts');
+    const output = { dir, entryFileNames: 'main.js' };
+    await project.run({ output, write: false });
+    assert.deepEqual(project.messages, ['Build successful.\n']);
+    assert.ok(!fs.existsSync(path.join(dir, 'main.js')));
+
+    project.messages.length = 0;
+    await project.run({ output });
+    assert.ok(fs.existsSync(path.join(dir, 'main.js')));
+    assert.deepEqual(project.messages, [`Build successful. Please see ${dir} directory\n`]);
+});
+
+test('the summary lists each destination once across multiple formats', async t => {
+    const project = fixture(t);
+    const first = path.join(project.root, 'alpha');
+    const second = path.join(project.root, 'beta');
+    await project.run({ output: [
+        { format: 'es', dir: second, entryFileNames: 'main.js' },
+        { format: 'es', dir: first, entryFileNames: 'main.js' },
+        { format: 'cjs', dir: second, entryFileNames: 'main.cjs' },
+    ] });
+    assert.ok(fs.existsSync(path.join(first, 'main.js')));
+    assert.ok(fs.existsSync(path.join(second, 'main.cjs')));
+    assert.deepEqual(project.messages, [`Build successful. Output written to ${first}, ${second}\n`]);
+    assert.equal(project.callbacks(), 1);
+});
+
+test('the summary follows a relative file set by another outputOptions hook', async t => {
+    const project = fixture(t);
+    const dir = path.join(project.root, 'single');
+    const file = path.join(dir, 'bundle.js');
+    await project.run({ plugins: [{
+        name: 'set-output-file',
+        outputOptions(options) {
+            return { ...options, dir: undefined, file: path.relative(process.cwd(), file) };
+        },
+    }] });
+    assert.ok(fs.existsSync(file));
+    assert.deepEqual(project.messages, [`Build successful. Please see ${dir} directory\n`]);
+});
+
+if (vite.version.startsWith('8.')) {
+    test('the summary resolves a relative output directory against the Rolldown cwd', async t => {
+        const project = fixture(t);
+        const cwd = path.join(project.root, 'custom-cwd');
+        const dir = path.join(cwd, 'artifacts');
+        fs.mkdirSync(cwd);
+        await project.run({ cwd, output: { dir: 'artifacts', entryFileNames: 'main.js' } });
+        assert.ok(fs.existsSync(path.join(dir, 'main.js')));
+        assert.deepEqual(project.messages, [`Build successful. Please see ${dir} directory\n`]);
+    });
+}
 
 for (const logLevel of ['warn', 'error', 'silent']) {
     test(`${logLevel} controls output without disabling callbacks or caching`, async t => {
@@ -158,7 +301,219 @@ test('an unavailable cache directory does not fail the build', async t => {
     assert.equal(fs.readFileSync(project.countsDir, 'utf8'), 'blocked');
 });
 
+test('output plugins added in configResolved still complete once across formats', async t => {
+    const project = fixture(t);
+    const formats = [];
+    const configure = {
+        name: 'configure-outputs',
+        configResolved({ build }) {
+            const options = build.rolldownOptions ?? build.rollupOptions;
+            options.output = {
+                plugins: {
+                    name: 'record-format',
+                    generateBundle(output) { formats.push(output.format); },
+                },
+            };
+        },
+    };
+    await project.run({ plugins: [configure], formats: ['es', 'cjs'] });
+    assert.deepEqual(formats, ['es', 'cjs']);
+    assert.equal(project.callbacks(), 1);
+    assert.match(project.messages.join(''), /Build successful/);
+});
+
+test('outputOptions failure before the second render invalidates earlier success', async t => {
+    const project = fixture(t);
+    const validate = {
+        name: 'validate-format',
+        outputOptions(options) {
+            if (options.format === 'cjs') throw new Error('invalid format');
+        },
+    };
+    await assert.rejects(project.run({
+        formats: ['es', 'cjs'],
+        output: { plugins: [validate] },
+    }), /invalid format/);
+    assert.doesNotMatch(project.messages.join(''), /Build successful/);
+    assert.equal(project.callbacks(), 0);
+    assert.equal(fs.existsSync(project.countsDir), false);
+});
+
+// Rollup rejects these assets after generateBundle. Rolldown rejects them at emitFile.
+function missingSource(error) {
+    return error.code === 'ASSET_SOURCE_MISSING' || /BindingEmittedAsset\.source/.test(error.message);
+}
+
+const assetCases = [{ hook: 'buildStart' }, { hook: 'transform' }, { hook: 'generateBundle' }];
+if (createBuilder) assetCases.push({ hook: 'renderChunk', sharedConfig: true });
+for (const { hook, sharedConfig } of assetCases) {
+    const mode = sharedConfig ? 'a memory-only client environment' : 'an in-memory build';
+    test(`a missing asset source in ${hook} cannot complete ${mode}`, async t => {
+        const project = terminalFixture(t, 'false');
+        const emit = {
+            name: 'missing-source',
+            [hook]: {
+                order: 'post',
+                handler() {
+                    this.emitFile({ type: 'asset', name: 'missing.txt' });
+                },
+            },
+        };
+        await assert.rejects(project.run({
+            write: false,
+            sharedConfig,
+            plugins: [emit],
+            options: { format: ':percent', renderThrottle: 0 },
+        }), missingSource);
+        const log = project.messages.join('');
+        assert.match(log, /Build failed/);
+        assert.doesNotMatch(log, /100%|Build successful/);
+        assert.equal(project.callbacks(), 0);
+        assert.equal(fs.existsSync(project.countsDir), false);
+    });
+}
+
+test('an asset missing its source in the last output preserves the successful cache', async t => {
+    const project = fixture(t);
+    await project.run({ write: false });
+    const [file] = fs.readdirSync(project.countsDir);
+    const cache = path.join(project.countsDir, file);
+    const previous = fs.readFileSync(cache, 'utf8');
+    project.messages.length = 0;
+    const emit = {
+        name: 'missing-output-source',
+        generateBundle: {
+            order: 'post',
+            handler() {
+                this.emitFile({ type: 'asset', name: 'missing.txt' });
+            },
+        },
+    };
+    await assert.rejects(project.run({
+        write: false,
+        logLevel: 'silent',
+        output: [{ format: 'es' }, { format: 'cjs', plugins: [[Promise.resolve(emit)]] }],
+    }), missingSource);
+    assert.deepEqual(project.messages, []);
+    assert.equal(project.callbacks(), 1);
+    assert.equal(fs.readFileSync(cache, 'utf8'), previous);
+});
+
+function deferredAsset(omitLastSource = false) {
+    const asset = { type: 'asset', name: 'late.txt' };
+    let reference;
+    const reserve = {
+        name: 'reserve-asset',
+        buildStart() {
+            // Rolldown requires the source immediately.
+            if (this.setAssetSource) reference = this.emitFile(asset);
+        },
+    };
+    const fill = {
+        name: 'fill-asset',
+        generateBundle: {
+            order: 'post',
+            handler({ format }) {
+                if (omitLastSource && format === 'cjs') {
+                    if (!reference) this.emitFile(asset);
+                    return;
+                }
+                if (reference) this.setAssetSource(reference, '');
+                else this.emitFile({ ...asset, source: '' });
+            },
+        },
+    };
+    return { write: false, formats: ['es', 'cjs'], plugins: [reserve], output: { plugins: [fill] } };
+}
+
+test('supplying an input asset source for the first format alone cannot complete the build', async t => {
+    const project = fixture(t);
+    await assert.rejects(project.run(deferredAsset(true)), missingSource);
+    assert.equal(project.callbacks(), 0);
+    assert.doesNotMatch(project.messages.join(''), /Build successful/);
+    assert.equal(fs.existsSync(project.countsDir), false);
+});
+
+test('the last output plugin can supply an empty asset source for each format', async t => {
+    const project = fixture(t);
+    const results = await project.run(deferredAsset());
+    assert.equal(results.length, 2);
+    for (const { output } of results) assert.ok(output.some(file => file.type === 'asset' && file.source === ''));
+    assert.equal(project.callbacks(), 1);
+    assert.deepEqual(project.messages, ['Build successful.\n']);
+});
+
+test('an asset emitted for one output does not need a source in another output', async t => {
+    const project = fixture(t);
+    const emit = Object.freeze({
+        name: 'first-format-only',
+        generateBundle() {
+            const asset = { type: 'asset', name: 'first.txt' };
+            if (this.setAssetSource) this.setAssetSource(this.emitFile(asset), 'first');
+            else this.emitFile({ ...asset, source: 'first' });
+        },
+    });
+    const results = await project.run({
+        write: false,
+        output: [{ format: 'es', plugins: [emit] }, { format: 'cjs' }],
+    });
+    assert.deepEqual(results.map(result => result.output.some(file => file.type === 'asset')), [true, false]);
+    assert.equal(project.callbacks(), 1);
+    assert.deepEqual(project.messages, ['Build successful.\n']);
+});
+
 for (const write of [true, false]) {
+    const hook = write ? 'writeBundle' : 'generateBundle';
+    const rejectOutput = {
+        name: 'reject-output',
+        [hook]: {
+            order: 'post',
+            async handler() {
+                await Promise.resolve();
+                throw new Error('output validation failed');
+            },
+        },
+    };
+
+    const assertOutputFailure = async (project, output) => {
+        const callbacks = project.callbacks();
+        project.messages.length = 0;
+        await assert.rejects(project.run({
+            write,
+            output,
+            options: { format: ':percent', renderThrottle: 0 },
+        }), /output validation failed/);
+        const log = project.messages.join('');
+        assert.doesNotMatch(log, /100%|Build successful/);
+        assert.match(log, /Build failed/);
+        assert.equal(project.callbacks(), callbacks);
+    };
+
+    test(`output.plugins ${hook} failure never completes the progress bar`, async t => {
+        const project = terminalFixture(t, 'false');
+        await assertOutputFailure(project, { plugins: [rejectOutput] });
+        assert.equal(fs.existsSync(project.countsDir), false);
+    });
+
+    test(`a later output.plugins ${hook} failure preserves the last successful cache`, async t => {
+        const project = terminalFixture(t, 'false');
+        const formats = [];
+        const recordOutput = {
+            name: 'record-output',
+            [hook]: { order: 'post', handler(options) { formats.push(options.format); } },
+        };
+        const first = { format: 'es', plugins: [recordOutput] };
+        await project.run({ write, output: first });
+        assert.deepEqual(formats, ['es']);
+        assert.equal(project.callbacks(), 1);
+        const [file] = fs.readdirSync(project.countsDir);
+        const cache = path.join(project.countsDir, file);
+        const previous = fs.readFileSync(cache, 'utf8');
+        await assertOutputFailure(project, [first, { format: 'cjs', plugins: [recordOutput, rejectOutput] }]);
+        assert.deepEqual(formats, ['es', 'es', 'cjs']);
+        assert.equal(fs.readFileSync(cache, 'utf8'), previous);
+    });
+
     test(`multiple formats complete once with write=${write}`, async t => {
         const project = fixture(t);
         await project.run({ write, formats: ['es', 'cjs'] });

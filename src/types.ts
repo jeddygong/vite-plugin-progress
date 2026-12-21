@@ -1,6 +1,6 @@
 type ProgressTokens = Record<string, unknown>;
 
-/** The node-progress instance passed to callback, without a consumer dependency on @types/progress. */
+/** The progress bar passed to callback. Hidden bars count without writing. */
 export interface ProgressBar {
     curr: number;
     total: number;

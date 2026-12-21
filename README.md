@@ -31,7 +31,7 @@ If Vite 5.0.0 reports an `FSWatcher` type error with newer `@types/node`, try Vi
 - **Source directory** — `srcDir` resolves against Vite's `root` instead of the working directory. The first build no longer scans it.
 - **Output paths** — Success messages list each actual output directory once, including `output.dir` overrides. With `build.write: false`, the message omits directories.
 - **Cache** — The plugin stores counts by project and environment under `<cacheDir>/vite-plugin-progress/`. Failures preserve the last successful counts. Parent client builds, including Vite 5, can read the project's `node_modules/.progress/index.json` if the new cache is missing. No manual migration is needed.
-- **Callback** — Each environment calls `callback(bar)` once after all its outputs succeed, including on watch rebuilds. In Vite 8 watch mode, each library format calls it separately. The plugin waits for a returned promise before rendering 100%, updating the cache or reporting success. A thrown error or rejected promise fails a one-shot build. Use `bar.interrupt(message)` to print above an interactive bar. When the bar is hidden, the message is suppressed. TypeScript infers `bar.curr`, `bar.total` and `bar.complete`. You can also import the `ProgressBar` type from the plugin.
+- **Callback** — Each environment calls `callback(bar)` once after all its outputs succeed, including on watch rebuilds. In Vite 8 watch mode, each library format calls it separately. The plugin waits for a returned promise before rendering 100%, updating the cache or reporting success. A thrown error or rejected promise fails a one-shot build. Use `bar.interrupt(message)` to print above an interactive bar. When the bar is hidden, the message is suppressed. The bar provides the members of the `ProgressBar` type instead of a node-progress instance. TypeScript infers `bar.curr`, `bar.total` and `bar.complete`. You can also import the `ProgressBar` type from the plugin.
 
 ## Getting started
 
@@ -85,7 +85,7 @@ export default {
 | `srcDir` | `src` | Prefer modules in this directory for the first estimate. Use a path relative to Vite's `root` or an absolute path. |
 | `format` | Built in | Prioritize the bar and percentage. Show elapsed time and cached module and chunk counts when space allows. Custom formats stay unchanged. |
 | `width` | `40` | Maximum width in columns. Positive fractions round down to at least one column. Zero, negative and non-finite values use the default. |
-| `complete` / `incomplete` | `█` / `░` | Characters for completed and remaining ticks. |
+| `complete` / `incomplete` | `█` / `░` | Characters for completed and remaining ticks. Empty values use the defaults. |
 | `head` | Same as `complete` | Last character of the completed section. |
 | `curr` / `total` | `0` / `100` | The initial count rounds down and stays between 0 and `total - 1`. A non-finite count starts at 0. The total must be a positive safe integer and otherwise defaults to 100. |
 | `renderThrottle` | `16` | Minimum milliseconds between updates. Use `0` to disable throttling. Negative and non-finite values use the default interval. |
@@ -93,7 +93,7 @@ export default {
 | `stream` | `process.stderr` | Accepts a stream with a `write(text)` method. Custom streams can be typed independently of `@types/node`. |
 | `callback` | None | Called once per successful environment build with that environment's progress bar. In Vite 8 watch mode, each library format calls it separately. |
 
-`format` accepts the [node-progress](https://github.com/tj/node-progress#tokens) tokens `:bar`, `:current`, `:total`, `:percent`, `:elapsed`, `:eta` and `:rate`. Times are in seconds. Use `:transformCur` and `:chunkCur` for this build's transform and chunk counts. The previous successful build supplies `:transformTotal` and `:chunkTotal`, which start at zero without a cache.
+`format` accepts the node-progress tokens `:bar`, `:current`, `:total`, `:percent`, `:elapsed`, `:eta` and `:rate`. Times are in seconds and `:rate` counts ticks per second. Use `:transformCur` and `:chunkCur` for this build's transform and chunk counts. The previous successful build supplies `:transformTotal` and `:chunkTotal`, which start at zero without a cache.
 
 TypeScript projects can import the `PluginOptions`, `ProgressBar`, `ProgressStream` and `ProgressPlugin` types. `progress()` returns a `ProgressPlugin`, which Vite accepts in `plugins`. Its hooks are internal.
 

@@ -31,7 +31,7 @@
 - **源码目录**　`srcDir` 改为相对 Vite 的 `root` 解析，不再相对当前工作目录。首次构建也不再扫描该目录。
 - **输出目录**　成功提示会列出去重后的实际写入目录，包括 `output.dir` 覆盖的路径。`build.write: false` 时不显示目录。
 - **缓存**　计数按项目和环境分开写入 `<cacheDir>/vite-plugin-progress/`，失败时保留上次成功记录。父客户端构建（含 Vite 5）缺少新缓存时会尝试读取项目下的 `node_modules/.progress/index.json`，无需手动迁移。
-- **回调**　每个环境的全部输出成功后调用一次 `callback(bar)`，watch 重建也遵循此规则。Vite 8 的 watch 模式下，每个库格式分别调用。插件会等待回调返回的 Promise 完成，再显示 100%、更新缓存并报告成功。回调抛错或 Promise 被拒绝时，单次构建会以原始错误结束。`bar.interrupt(message)` 会在交互式进度条上方打印消息，进度条隐藏时这条消息也会隐藏。TypeScript 可直接推断 `bar.curr`、`bar.total` 和 `bar.complete`，也可从插件导入 `ProgressBar` 类型。
+- **回调**　每个环境的全部输出成功后调用一次 `callback(bar)`，watch 重建也遵循此规则。Vite 8 的 watch 模式下，每个库格式分别调用。插件会等待回调返回的 Promise 完成，再显示 100%、更新缓存并报告成功。回调抛错或 Promise 被拒绝时，单次构建会以原始错误结束。`bar.interrupt(message)` 会在交互式进度条上方打印消息，进度条隐藏时这条消息也会隐藏。`bar` 提供 `ProgressBar` 类型中的成员，不再是 node-progress 实例。TypeScript 可直接推断 `bar.curr`、`bar.total` 和 `bar.complete`，也可从插件导入 `ProgressBar` 类型。
 
 ## 安装和使用
 
@@ -85,7 +85,7 @@ export default {
 | `srcDir` | `src` | 首次估算时优先统计该目录中的模块。支持相对于 Vite `root` 的路径或绝对路径。 |
 | `format` | 内置格式 | 优先显示进度条和百分比。列宽足够时显示用时，有历史数据时还会显示模块和 chunk 数量。自定义格式保持原样。 |
 | `width` | `40` | 进度条的最大列数。正小数向下取整，最少为 1 列。零、负数和非有限值使用默认宽度。 |
-| `complete` / `incomplete` | `█` / `░` | 已完成和未完成部分的字符。 |
+| `complete` / `incomplete` | `█` / `░` | 已完成和未完成部分的字符。传入空值时使用默认字符。 |
 | `head` | 与 `complete` 相同 | 已完成部分的末尾字符。 |
 | `curr` / `total` | `0` / `100` | 初始刻度向下取整并限制在 0 到 `total - 1` 之间，非有限值从 0 开始。总刻度必须是正的安全整数，其他值使用 100。 |
 | `renderThrottle` | `16` | 两次刷新间的最短毫秒数。设为 `0` 关闭节流。负数和非有限值使用默认间隔。 |
@@ -93,7 +93,7 @@ export default {
 | `stream` | `process.stderr` | 可传入有 `write(text)` 方法的输出流，自定义流的类型声明可以独立于 `@types/node` 使用。 |
 | `callback` | 无 | 每个环境每轮构建成功后调用一次，参数为该环境的进度条实例。Vite 8 的 watch 模式下，每个库格式分别调用。 |
 
-`format` 支持 [node-progress](https://github.com/tj/node-progress#tokens) 的 `:bar`、`:current`、`:total`、`:percent`、`:elapsed`、`:eta` 和 `:rate`。用时和预计剩余时间以秒为单位。`:transformCur` 和 `:chunkCur` 表示本轮的模块转换次数和 chunk 数量，`:transformTotal` 和 `:chunkTotal` 表示上次成功构建的计数，没有记录时为 0。
+`format` 支持与 node-progress 相同的 `:bar`、`:current`、`:total`、`:percent`、`:elapsed`、`:eta` 和 `:rate`。用时和预计剩余时间以秒为单位，`:rate` 为每秒刻度数。`:transformCur` 和 `:chunkCur` 表示本轮的模块转换次数和 chunk 数量，`:transformTotal` 和 `:chunkTotal` 表示上次成功构建的计数，没有记录时为 0。
 
 TypeScript 项目可以导入 `PluginOptions`、`ProgressBar`、`ProgressStream` 和 `ProgressPlugin` 类型。`progress()` 返回 `ProgressPlugin`，可以直接放进 Vite 的 `plugins`，其中的钩子属于内部实现。
 

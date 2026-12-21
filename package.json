@@ -63,7 +63,6 @@
   },
   "devDependencies": {
     "@types/node": "^22.19.3",
-    "@types/progress": "^2.0.5",
     "@typescript-eslint/eslint-plugin": "^5.62.0",
     "@typescript-eslint/parser": "^5.62.0",
     "bumpp": "^7.2.0",
@@ -75,8 +74,7 @@
     "vite": "8.4.1"
   },
   "dependencies": {
-    "picocolors": "^1.0.0",
-    "progress": "^2.0.3"
+    "picocolors": "^1.0.0"
   },
   "pnpm": {
     "overrides": {

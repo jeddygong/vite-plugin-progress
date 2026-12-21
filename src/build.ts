@@ -1,7 +1,7 @@
 import path from 'node:path';
 import type { Plugin, ResolvedConfig, Rolldown } from 'vite';
 import { createAssetTracker } from './assets';
-import { canRedraw, createBar, defaultFormat, phase, phaseProgress } from './bar';
+import { BuildProgressBar, canRedraw, defaultFormat, phase, phaseProgress } from './bar';
 import { getCacheData, getCachePath } from './cache';
 import { mapPlugins, wrapHooks } from './hooks';
 import { prepareLegacyOutputs } from './legacy';
@@ -338,14 +338,15 @@ export function createBuild(settings: Settings) {
             if (!watching && !worker) round.expectedOutputs = plannedOutputs(environment?.config.build ?? target.build);
             // Concurrent formats would overwrite each other's bar. Their counts
             // also differ from a full build, so they leave the cache unchanged.
-            round.interactive = !round.format && logLevel === 'info' && canRedraw(stream);
+            const terminal = !round.format && logLevel === 'info' && canRedraw(stream) ? stream : undefined;
+            round.interactive = terminal !== undefined;
             if (!round.format) {
                 round.cachePath = target.cacheForInput(input);
                 Object.assign(round, getCacheData(round.cachePath, target.legacyCacheRoot));
             }
             const columns = stream.columns ?? 80;
             const template = settings.format || defaultFormat(columns, round.cacheTransformCount + round.cacheChunkCount > 0);
-            round.bar = createBar(template, settings.bar, round.interactive ? stream : undefined);
+            round.bar = new BuildProgressBar(template, settings.bar, terminal);
             round.advance(phase.transform);
         },
 

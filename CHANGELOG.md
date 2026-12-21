@@ -6,7 +6,7 @@
 
 - **Runtime** — Node.js 18 or later is required (previously 14). The Vite peer range narrows from `>2.0.0-0` to `^5.0.0 || ^6.4.0 || ^7.3.0 || ^8.0.0`, so Vite 2–4 are no longer supported. Vite 7 and 8 require Node.js `^20.19.0 || >=22.12.0`.
 - **Logging** — The plugin no longer sets Vite's `logLevel` to `silent`, so Vite's own build output appears again. The plugin's output follows `logLevel`: at `info`, interactive terminals show the bar while CI and redirected streams receive one result line per build; `warn` and `error` show only failures; `silent` prints nothing.
-- **Callback** — `callback(bar)` runs once per successful environment build, after all of its outputs complete, instead of when the bar fills. Client and SSR builds call it once each. In Vite 8 watch mode, each library format calls it separately. The plugin waits for a returned promise before rendering 100%, updating the cache or reporting success. A thrown error or rejected promise fails a one-shot build. In watch mode the error goes to Vite's logger.
+- **Callback** — `callback(bar)` runs once per successful environment build, after all of its outputs complete, instead of when the bar fills. Client and SSR builds call it once each. In Vite 8 watch mode, each library format calls it separately. The plugin waits for a returned promise before rendering 100%, updating the cache or reporting success. A thrown error or rejected promise fails a one-shot build. In watch mode the error goes to Vite's logger. `bar` provides the members of the `ProgressBar` type instead of a node-progress instance.
 - **Cache** — Counts move from `node_modules/.progress/index.json` to `<cacheDir>/vite-plugin-progress/<hash>.json`, keyed by project root and environment. Parent client builds read the old file until the first successful build writes the new one.
 - **Source directory** — `srcDir` resolves against Vite's `root` instead of the working directory. The first estimate counts modules as Vite transforms them instead of scanning the directory.
 
@@ -20,10 +20,14 @@
 - The ESM and CommonJS entries both ship type declarations and export the `PluginOptions`, `ProgressBar`, `ProgressStream` and `ProgressPlugin` types. `progress()` returns a `ProgressPlugin` instead of Vite's `PluginOption`. It keeps its hooks internal and does not depend on Vite's types. A custom `stream` only needs a `write(text)` method and type-checks without `@types/node`.
 - Concurrent programmatic Vite 5 builds can share one plugin instance. Each build gets its own bar, callback and cache.
 
+### Changed
+
+- The plugin draws the bar itself instead of using `progress`, leaving `picocolors` as its only runtime dependency. Formats, tokens and terminal output stay the same.
+
 ### Fixed
 
 - A failure in a later output, write or close hook, a later library format, asset validation or a worker no longer reports success, runs the callback or overwrites the cache. Failed builds keep the last successful counts.
-- Elapsed time and rate are correct when `curr` starts above zero. Numeric options are normalized before rendering.
+- Elapsed time and rate are correct when `curr` starts above zero. Numeric options are normalized before rendering. Empty `complete` and `incomplete` characters use the documented `█` and `░` instead of `=` and `-`.
 
 ### Release tooling
 

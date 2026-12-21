@@ -95,6 +95,8 @@ export default {
 
 `format` accepts the [node-progress](https://github.com/tj/node-progress#tokens) tokens `:bar`, `:current`, `:total`, `:percent`, `:elapsed`, `:eta` and `:rate`. Times are in seconds. Use `:transformCur` and `:chunkCur` for this build's transform and chunk counts. The previous successful build supplies `:transformTotal` and `:chunkTotal`, which start at zero without a cache.
 
+TypeScript projects can import the `PluginOptions`, `ProgressBar`, `ProgressStream` and `ProgressPlugin` types. `progress()` returns a `ProgressPlugin`, which Vite accepts in `plugins`. Its hooks are internal.
+
 ## FAQ
 
 **Why do I see one line or no output?**

@@ -1,9 +1,16 @@
-import { defineConfig } from 'vite';
-import progress, { type ProgressBar } from 'vite-plugin-progress';
+import { defineConfig, type Plugin } from 'vite';
+import progress, { type PluginOptions, type ProgressBar, type ProgressPlugin } from 'vite-plugin-progress';
+
+const options: PluginOptions = { width: 20, stream: process.stderr };
+const plugin: ProgressPlugin = progress(options);
+plugin satisfies Plugin;
+// @ts-expect-error Progress hooks are internal.
+plugin.buildStart;
 
 export default defineConfig({
     plugins: [
         progress(),
+        plugin,
         progress({
             width: 20,
             stream: process.stderr,

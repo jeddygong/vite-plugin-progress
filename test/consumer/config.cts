@@ -1,4 +1,7 @@
-import progress, { type ProgressBar } from 'vite-plugin-progress';
+import progress, { type PluginOptions, type ProgressBar, type ProgressPlugin } from 'vite-plugin-progress';
+
+const options: PluginOptions = { width: 20 };
+const plugin: ProgressPlugin = progress(options);
 
 // Vite 5 and 6 expose defineConfig types through their ESM entry.
 export default async function config() {
@@ -6,6 +9,7 @@ export default async function config() {
     return defineConfig({
         plugins: [
             progress(),
+            plugin,
             progress({
                 width: 20,
                 stream: process.stderr,

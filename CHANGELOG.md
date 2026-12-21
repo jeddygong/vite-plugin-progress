@@ -16,7 +16,7 @@
 - `vite build --watch` reports every rebuild with its own progress, result line and callback, including overlapping rebuilds, failed writes and `watch.skipWrite`.
 - Disk builds list each directory that received output. In-memory builds (`build.write: false`) report success without a directory.
 - The default format adapts to the terminal width. Custom formats stay unchanged.
-- The ESM and CommonJS entries both ship type declarations. Import the `ProgressBar` type for the callback. A custom `stream` only needs a `write(text)` method and type-checks without `@types/node`.
+- The ESM and CommonJS entries both ship type declarations and export the `PluginOptions`, `ProgressBar`, `ProgressStream` and `ProgressPlugin` types. `progress()` returns a `ProgressPlugin` instead of Vite's `PluginOption`. It keeps its hooks internal and does not depend on Vite's types. A custom `stream` only needs a `write(text)` method and type-checks without `@types/node`.
 - Concurrent programmatic Vite 5 builds can share one plugin instance. Each build gets its own bar, callback and cache.
 
 ### Fixed

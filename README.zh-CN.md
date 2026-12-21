@@ -95,6 +95,8 @@ export default {
 
 `format` 支持 [node-progress](https://github.com/tj/node-progress#tokens) 的 `:bar`、`:current`、`:total`、`:percent`、`:elapsed`、`:eta` 和 `:rate`。用时和预计剩余时间以秒为单位。`:transformCur` 和 `:chunkCur` 表示本轮的模块转换次数和 chunk 数量，`:transformTotal` 和 `:chunkTotal` 表示上次成功构建的计数，没有记录时为 0。
 
+TypeScript 项目可以导入 `PluginOptions`、`ProgressBar`、`ProgressStream` 和 `ProgressPlugin` 类型。`progress()` 返回 `ProgressPlugin`，可以直接放进 Vite 的 `plugins`，其中的钩子属于内部实现。
+
 ## 常见问题
 
 **为什么只看到一行结果，或者没有输出？**

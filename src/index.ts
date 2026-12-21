@@ -29,7 +29,8 @@ export interface ProgressBar {
     terminate(): void;
 }
 
-interface ProgressStream {
+/** An output stream for the bar. Only `write` is required; terminal methods enable redrawing. */
+export interface ProgressStream {
     write(text: string): void;
     isTTY?: boolean | undefined;
     columns?: number | undefined;
@@ -37,7 +38,7 @@ interface ProgressStream {
     clearLine?(direction?: -1 | 0 | 1): void;
 }
 
-interface PluginOptions {
+export interface PluginOptions {
     /**
      * total number of ticks to complete
      * @default 100
@@ -99,6 +100,13 @@ interface PluginOptions {
      * Called after all outputs finish. Returned promises settle before the success report.
      */
     callback?: ((bar: ProgressBar) => unknown) | undefined;
+}
+
+/** The plugin returned by `progress()`. Vite accepts it in `plugins`; its hooks are internal. */
+export interface ProgressPlugin {
+    name: string;
+    enforce: 'pre';
+    apply: 'build';
 }
 
 // node-progress writes a newline on completion even for non-terminal streams.
@@ -201,7 +209,7 @@ function prepareLegacyOutputs(build: ResolvedConfig['build'], prepare: PrepareOu
  * @param options Progress bar appearance, output stream and source directory.
  * @returns A plugin that reports build progress through the configured stream.
  */
-export default function viteProgressBar(options: PluginOptions = {}) {
+export default function viteProgressBar(options: PluginOptions = {}): ProgressPlugin {
     const legacy = createBuildPlugin(options);
     const environments = new WeakMap<BuildEnvironment, ReturnType<typeof createBuildPlugin>>();
 

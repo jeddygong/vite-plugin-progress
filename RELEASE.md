@@ -48,3 +48,28 @@ If the local tag is missing and the remote tag is also absent, create it with `g
 ```sh
 git push --atomic --no-follow-tags origin "$commit:refs/heads/$branch" "refs/tags/$tag"
 ```
+
+## Vite compatibility
+
+The CI compatibility job tests the packed plugin against the exact Vite versions in `test/compat.mjs`. They must satisfy the plugin's peer range. Before adding a Vite release to the range, test it, add it to the defaults in `test/compat.mjs` and the CI matrix, and update the compatibility table in both READMEs.
+
+The [Vite canary](./.github/workflows/canary.yml) runs every Monday and on demand. It tests the versions on Vite's `latest` and `beta` dist-tags, skips a beta that is behind `latest` and installs them without enforcing the peer range. GitHub runs scheduled workflows only from the default branch. To run the same check locally, use `pnpm run build` and then `node test/compat.mjs latest beta`.
+
+### Vite internals
+
+The plugin relies on the following behavior, which Vite does not document as public API. Check it first when a new Vite release fails the canary.
+
+| Behavior | Code | Vite |
+| --- | --- | --- |
+| `configResolved` can push plugins to `config.plugins`, which Vite types as read-only. Vite 5 also builds with the scoped copy that replaces the progress entry. | `src/legacy.ts`, `src/environment.ts` | 5–8 |
+| A worker's `configResolved` receives its parent's plugin list. The plugin detects this through the undocumented `mainConfig` property. | `src/environment.ts` | 5–6 |
+| Vite reads `build.rollupOptions` after `configResolved`. An accessor on this property adds the output observer when Vite reads it. | `src/legacy.ts` | 5 |
+| Vite resolves each worker's plugins by calling `worker.plugins(bundleChain)`. The plugin wraps this function to add its setup plugin. | `src/worker.ts` | 5 |
+| All workers share one output configuration. The plugin adds an observer for generated worker bundles to it. | `src/worker.ts` | 5–8 |
+| Vite 5 watch builds report watcher errors through `config.logger`, which the plugin wraps. Vite 6–8 use the environment's logger, whose `error` method the plugin patches in `buildStart`. | `src/build.ts` | 5–8 |
+| The plugin adds an output observer to `output` in the resolved `build.rollupOptions` or `build.rolldownOptions`, which Vite reads when it starts writing. Output plugins run after the input plugins' post hooks. | `src/build.ts` | 5–8 |
+| In library mode without an output array, Vite writes one output per format and defaults to two formats. This sets how many outputs a build must complete. | `src/build.ts` | 5–8 |
+| Rollup and Rolldown pass the same normalized options object to every hook of one output. The plugin counts each output's completion by this object, so it does not depend on Vite writing outputs one after another. | `src/round.ts` | 5–8 |
+| In watch mode, Rolldown calls the `options` hook once per output and builds the outputs concurrently. Vite copies each plugin for its environment, so the plugin binds its hooks instead of comparing plugin objects. | `src/rolldown-watch.ts` | 8 |
+| Before 8.4.5, Vite starts closing a successful watch result without waiting for it, so a rebuild can overlap an older close. Vite 8.4.5 waits for the close before it ends the cycle. | `src/watch-close.ts` | 5–8 |
+| Rollup watch builds report invalid output options as a `RollupError` with code `INVALID_OPTION`. Rolldown reports failed writes as an `UNHANDLEABLE_ERROR` whose message contains the output path. | `src/build.ts`, `src/watch-logger.ts` | 5–8 |

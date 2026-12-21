@@ -62,8 +62,8 @@ export function createBuild(settings: Settings) {
         return !error && generated && current.outputsSettled(skipOutputs);
     }
 
-    function completeOutput(destination: 'memory' | 'disk', context: Rolldown.PluginContext) {
-        if (!round.checkedOutput()) return;
+    function completeOutput(destination: 'memory' | 'disk', output: object, context: Rolldown.PluginContext) {
+        if (!round.checkedOutput(output)) return;
         if (destination === 'memory' && !target.worker && target.assets && !target.assets.ready(context)) return;
         // A later output can fail to load its plugins before outputOptions
         // runs. The previous output alone must never settle the whole build.
@@ -86,7 +86,7 @@ export function createBuild(settings: Settings) {
                     round.advance(phase.write);
                 } else {
                     if (target.worker) round.workerOutput = output;
-                    completeOutput('memory', this);
+                    completeOutput('memory', output, this);
                 }
             },
         },
@@ -95,7 +95,7 @@ export function createBuild(settings: Settings) {
             sequential: true,
             handler(output) {
                 round.written(output);
-                completeOutput('disk', this);
+                completeOutput('disk', output, this);
             },
         },
     } satisfies Plugin;

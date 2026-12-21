@@ -9,9 +9,35 @@ const buildTests = ['build.test.mjs', 'late-output.test.mjs', 'output-validation
 const args = process.argv.slice(2);
 const archive = args[0] === '--tarball' ? args.splice(0, 2)[1] : undefined;
 if (process.argv[2] === '--tarball' && !archive) throw new Error('Provide a path after --tarball');
-const versions = args.length ? args : defaults;
-for (const version of versions) {
-    if (!/^[5-8]\.\d+\.\d+$/.test(version)) throw new Error(`Expected an exact Vite version, got ${version}`);
+const exact = /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?$/;
+const requested = args.length ? args : defaults;
+// A scheduled job tests dist-tags such as latest and beta before the peer range includes them.
+const tags = requested.every(name => exact.test(name)) ? {} : JSON.parse(execSync('npm view vite dist-tags --json', { encoding: 'utf8' }));
+
+// Compare release numbers only: a prerelease of the latest version is behind it.
+function ahead(version, latest) {
+    const [current, newest] = [version, latest].map(name => exact.exec(name).slice(1, 4).map(Number));
+    const index = current.findIndex((part, i) => part !== newest[i]);
+    return index >= 0 && current[index] > newest[index];
+}
+
+const versions = new Set();
+// Exact versions must satisfy the peer range. A dist-tag can point beyond it.
+const unpinned = new Set();
+for (const name of requested) {
+    const version = exact.test(name) ? name : tags[name];
+    if (!version) throw new Error(`Expected an exact Vite version or a dist-tag, got ${name}`);
+    if (Number(exact.exec(version)[1]) < 5) throw new Error(`Vite ${version} predates the supported range`);
+    if (version !== name) {
+        // A prerelease tag stays behind latest between release cycles.
+        if (exact.exec(version)[4] && tags.latest && !ahead(version, tags.latest)) {
+            process.stdout.write(`Skipping ${name} (${version}), which is behind latest (${tags.latest})\n`);
+            continue;
+        }
+        process.stdout.write(`Resolved ${name} to Vite ${version}\n`);
+        unpinned.add(version);
+    }
+    versions.add(version);
 }
 
 function checkTypes(cwd, standalone) {
@@ -32,7 +58,7 @@ try {
     fs.cpSync('test/consumer/standalone-types', standalone, { recursive: true });
     fs.writeFileSync(path.join(standalone, 'package.json'), JSON.stringify({ private: true }));
     execSync('npm install --legacy-peer-deps --ignore-scripts --no-audit --no-fund ../plugin.tgz', { cwd: standalone, stdio: 'inherit' });
-    for (const version of new Set(versions)) {
+    for (const version of versions) {
         process.stdout.write(`Testing Vite ${version}\n`);
         const cwd = path.join(directory, version);
         fs.cpSync('test/consumer', cwd, { recursive: true });
@@ -47,7 +73,8 @@ try {
             allowScripts: { esbuild: true },
             dependencies: { vite: version, 'vite-plugin-progress': 'file:../plugin.tgz', ...types },
         }));
-        execSync('npm install --strict-peer-deps --no-audit --no-fund', { cwd, stdio: 'inherit' });
+        const peers = unpinned.has(version) ? '--legacy-peer-deps' : '--strict-peer-deps';
+        execSync(`npm install ${peers} --no-audit --no-fund`, { cwd, stdio: 'inherit' });
         checkTypes(cwd, standalone);
         execFileSync(process.execPath, ['--test', ...buildTests, 'watch.test.mjs'], { cwd, stdio: 'inherit' });
     }

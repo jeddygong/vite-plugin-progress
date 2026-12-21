@@ -1,0 +1,31 @@
+name: Vite canary
+
+# Test the newest Vite releases before the peer range includes them.
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  canary:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install the pinned pnpm version
+        run: |
+          package_manager=$(node -p 'require("./package.json").packageManager')
+          npm install --prefix "$RUNNER_TEMP/pnpm" --no-audit --no-fund "$package_manager"
+          echo "$RUNNER_TEMP/pnpm/node_modules/.bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+      - name: Test the Vite versions on the latest and beta tags
+        run: node test/compat.mjs latest beta

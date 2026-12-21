@@ -26,7 +26,10 @@ export class Round {
     outputsAwaitingRender = 0;
     readonly outputDirs = new Set<string>();
     private outputBase = process.cwd();
-    private pendingChecks = 0;
+    // Rollup and Rolldown pass the same normalized options object to every
+    // hook of one output. Count each output's observers separately, so the
+    // result never depends on Vite generating its outputs one at a time.
+    private readonly pendingChecks = new Map<object, number>();
     private completedOutputs = 0;
     private outputComplete = false;
     private readonly generators = new Map<string, number>();
@@ -68,7 +71,7 @@ export class Round {
     renderStart(output: OutputLocation, cwd: string | undefined) {
         // Rollup resolves relative outputs from the process cwd. Rolldown can override it.
         this.outputBase = cwd ?? process.cwd();
-        this.pendingChecks++;
+        this.pendingChecks.set(output, (this.pendingChecks.get(output) ?? 0) + 1);
         const key = outputKey(output);
         this.generators.set(key, (this.generators.get(key) ?? 0) + 1);
     }
@@ -100,9 +103,12 @@ export class Round {
         if (directory) this.outputDirs.add(path.resolve(this.outputBase, directory));
     }
 
-    /** @returns Whether every started output has reached its last observer. */
-    checkedOutput(): boolean {
-        return --this.pendingChecks === 0;
+    /** @returns Whether this output has reached its last observer. */
+    checkedOutput(output: object): boolean {
+        const remaining = (this.pendingChecks.get(output) ?? 0) - 1;
+        if (remaining > 0) this.pendingChecks.set(output, remaining);
+        else this.pendingChecks.delete(output);
+        return remaining === 0;
     }
 
     completeOutput() {
@@ -116,6 +122,6 @@ export class Round {
 
     /** @param skipped Whether the watcher skips output generation. */
     outputsSettled(skipped: boolean): boolean {
-        return this.pendingChecks === 0 && (this.outputComplete || skipped);
+        return this.pendingChecks.size === 0 && (this.outputComplete || skipped);
     }
 }

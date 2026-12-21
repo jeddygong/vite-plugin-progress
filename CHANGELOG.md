@@ -32,6 +32,7 @@
 ### Release tooling
 
 - Release checks test the packed plugin against Vite 5–8. The release script confirms the normalized version and npm tag, checks version precedence for each tag and publishes before tagging.
+- A weekly workflow tests the packed plugin against Vite's `latest` release and any newer `beta`.
 - Both packaged READMEs link to the examples and release guide at the release's Git tag.
 
 ## 0.0.7 — 2023-03-31

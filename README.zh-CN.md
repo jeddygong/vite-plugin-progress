@@ -146,7 +146,7 @@ pnpm run example:vanilla
 Vue 2 示例面向现有的 Vue 2.7 项目。插件的兼容性测试仍覆盖 Vite 5。Vue 2 已[结束官方维护](https://v2.vuejs.org/eol/)。
 
 - `pnpm run check` 执行 ESLint、类型检查、插件构建、构建残留清理与打包校验、Vite 构建与 watch 测试，并在离线模拟环境中测试发布流程。
-- `pnpm run test:compat` 把插件打包后装进临时项目，验证兼容性表中的 Vite 5～8 版本、ESM 与 CommonJS 类型以及 watch 重建。
+- `pnpm run test:compat` 把插件打包后装进临时项目，验证兼容性表中的 Vite 5～8 版本、ESM 与 CommonJS 类型以及 watch 重建。在命令后追加精确版本或 dist-tag（例如 `pnpm run test:compat latest`）可以测试其他版本。
 - `pnpm run release:check` 在当前 Node.js 下运行这两组检查，不修改版本号，也不发布。
 - 维护者可参考[发布与恢复说明](./RELEASE.md)。正式版从 `main` 发布，预发布版本使用 `next` 标签。
 

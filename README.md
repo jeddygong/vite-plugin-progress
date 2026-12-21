@@ -146,7 +146,7 @@ pnpm run example:vanilla
 The Vue 2 example targets existing Vue 2.7 projects. The plugin's compatibility suite still covers Vite 5. Vue 2 has reached [end of life](https://v2.vuejs.org/eol/).
 
 - `pnpm run check` runs ESLint, type checking, the plugin build, stale file cleanup and packaging checks, Vite build and watch tests, and simulated release tests.
-- `pnpm run test:compat` installs the packed plugin in temporary projects and tests the listed Vite 5–8 versions, ESM and CommonJS types, and watch rebuilds.
+- `pnpm run test:compat` installs the packed plugin in temporary projects and tests the listed Vite 5–8 versions, ESM and CommonJS types, and watch rebuilds. Append exact versions or dist-tags, such as `pnpm run test:compat latest`, to test other releases.
 - `pnpm run release:check` runs both checks on the current Node.js version without changing the version or publishing.
 - See the [release and recovery guide](./RELEASE.md) for maintainers. Stable releases come from `main`. Prereleases use the `next` tag.
 

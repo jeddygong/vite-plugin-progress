@@ -559,6 +559,46 @@ test('outputOptions failure before the second render invalidates earlier success
     assert.equal(fs.existsSync(project.countsDir), false);
 });
 
+for (const write of [true, false]) {
+    test(`a later async output plugin must load before reporting success (write: ${write})`, async t => {
+        const project = terminalFixture(t, 'false');
+        const error = new Error('CJS output plugin failed to load');
+        const completed = [];
+        async function buildFormats(fail) {
+            let finishLoading;
+            const plugin = new Promise((resolve, reject) => {
+                finishLoading = () => fail ? reject(error) : resolve({ name: 'loaded-cjs-plugin' });
+            });
+            // Release the pending promise when the bundler starts resolving the
+            // second output's plugins, independent of filesystem or CI timing.
+            const startLoading = { then(resolve) { finishLoading(); resolve(false); } };
+            return project.run({
+                write, options: { format: ':percent', renderThrottle: 0 },
+                plugins: [{ name: 'record-output', [write ? 'writeBundle' : 'generateBundle'](output) {
+                    completed.push(output.format);
+                } }],
+                output: [{ format: 'es' }, { format: 'cjs', plugins: [startLoading, plugin] }],
+            });
+        }
+        await buildFormats(false);
+        assert.deepEqual(completed, ['es', 'cjs']);
+        assert.equal(project.callbacks(), 1);
+        const cache = path.join(project.countsDir, fs.readdirSync(project.countsDir)[0]);
+        const previous = fs.readFileSync(cache, 'utf8');
+        fs.utimesSync(cache, 1, 1);
+        const mtime = fs.statSync(cache).mtimeMs;
+        project.messages.length = 0;
+        completed.length = 0;
+        await assert.rejects(buildFormats(true), reason => reason === error);
+        assert.deepEqual(completed, ['es']);
+        assert.doesNotMatch(project.messages.join(''), /100%|Build successful/);
+        assert.equal(project.messages.filter(text => text.includes('Build failed')).length, 1);
+        assert.equal(project.callbacks(), 1);
+        assert.equal(fs.readFileSync(cache, 'utf8'), previous);
+        assert.equal(fs.statSync(cache).mtimeMs, mtime);
+    });
+}
+
 // Rollup rejects these assets after generateBundle. Rolldown rejects them at emitFile.
 function missingSource(error) {
     return error.code === 'ASSET_SOURCE_MISSING' || /BindingEmittedAsset\.source/.test(error.message);

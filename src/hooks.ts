@@ -6,6 +6,29 @@ export function mapPlugins<T>(plugin: T, visit: (plugin: object) => object): T {
     return plugin && typeof plugin === 'object' ? visit(plugin) as T : plugin;
 }
 
+function overrideProperties(source: object, overrides: Record<string, unknown>): object {
+    // Keep a separate target so even a frozen handler can be wrapped. Mirror
+    // the source's own keys for bundlers that spread or enumerate plugins.
+    const view = Object.create(Object.getPrototypeOf(source), Object.getOwnPropertyDescriptors(overrides));
+    for (const key of Reflect.ownKeys(source)) {
+        if (Object.hasOwn(view, key)) continue;
+        const property = Reflect.getOwnPropertyDescriptor(source, key);
+        if (!property) continue;
+        Object.defineProperty(view, key, {
+            enumerable: property.enumerable,
+            configurable: property.configurable,
+            get: () => Reflect.get(source, key),
+            set: property.writable || property.set ? value => { Reflect.set(source, key, value); } : undefined,
+        });
+    }
+    // Look up inherited and virtual properties on the source too. Each layer
+    // observes the preceding wrapper's handlers and the original proxy/getters.
+    return new Proxy(view, {
+        get: (target, key, receiver) => Object.hasOwn(target, key) ? Reflect.get(target, key, receiver) : Reflect.get(source, key),
+        has: (target, key) => Object.hasOwn(target, key) || Reflect.has(source, key),
+    });
+}
+
 // Vite and Rollup accept nested plugin arrays, promises and object-form hooks.
 // Keep the user's plugin reusable (including frozen plugins) and preserve hook order.
 export function wrapHooks<Context>(
@@ -13,20 +36,15 @@ export function wrapHooks<Context>(
     wrap: (handler: Handler<Context>, name: string) => Handler<Context>,
 ) {
     return <T>(plugins: T): T => mapPlugins(plugins, plugin => {
-        let descriptors: PropertyDescriptorMap | undefined;
+        let overrides: Record<string, unknown> | undefined;
         for (const name of names) {
             const hook = Reflect.get(plugin, name);
             const handler = typeof hook === 'function' ? hook : hook?.handler;
             if (typeof handler !== 'function') continue;
             const wrapped = wrap(handler, name);
-            const value = typeof hook === 'function' ? wrapped : { ...hook, handler: wrapped };
-            descriptors ??= Object.getOwnPropertyDescriptors(plugin);
-            descriptors[name] = { value, enumerable: true, configurable: true, writable: true };
+            overrides ??= {};
+            overrides[name] = typeof hook === 'function' ? wrapped : overrideProperties(hook, { handler: wrapped });
         }
-        if (!descriptors) return plugin;
-        const wrapped = Object.create(Object.getPrototypeOf(plugin), descriptors);
-        // A worker output plugin can expose its name or hooks through a getter
-        // backed by a private field. Only the original instance owns that field.
-        return new Proxy(wrapped, { get: (target, key) => Reflect.get(target, key, plugin) });
+        return overrides ? overrideProperties(plugin, overrides) : plugin;
     });
 }

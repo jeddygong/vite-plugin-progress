@@ -164,6 +164,14 @@ type PrepareOutputs = (bundle: BundleOptions) => void;
 const legacyOutputPreparers = new WeakMap<ResolvedConfig['build'], Set<PrepareOutputs>>();
 const outputCompletions = new WeakSet<object>();
 
+function plannedOutputs(build: ResolvedConfig['build']): number {
+    // Vite schedules these writes from its build config, independently of later
+    // Rollup options hooks. Library mode defaults to two formats in Vite 5–8.
+    const { output } = build.rolldownOptions ?? build.rollupOptions;
+    if (Array.isArray(output)) return output.length;
+    return build.lib ? build.lib.formats?.length ?? 2 : 1;
+}
+
 function prepareLegacyOutputs(build: ResolvedConfig['build'], prepare: PrepareOutputs) {
     const registered = legacyOutputPreparers.get(build);
     if (registered) {
@@ -299,6 +307,8 @@ function createBuildPlugin(options: PluginOptions) {
             chunkCount: 0,
             sourceCount: 0,
             pendingChecks: 0,
+            expectedOutputs: 1,
+            completedOutputs: 0,
             outputsAwaitingRender: 0,
             outputComplete: false,
             workerOutput: undefined as object | undefined,
@@ -316,11 +326,12 @@ function createBuildPlugin(options: PluginOptions) {
     let outputBase: string;
     let logLevel: string;
     let buildLogger: ResolvedConfig['logger'];
+    let configuredBuild: ResolvedConfig['build'];
     let watching = false;
     let worker: ResolvedConfig['worker'] | undefined;
     let standalonePlugins: WeakSet<object> | undefined;
     let unobservedWorkerPlugins = false;
-    const createWatchTask = watchInputs(newRound);
+    const watchTasks = watchInputs(newRound);
     const formatRounds = new WeakMap<object, Round>();
     let rolldownWatch = false;
     let skipOutputs = false;
@@ -335,7 +346,10 @@ function createBuildPlugin(options: PluginOptions) {
         round.pendingChecks--;
         if (round.pendingChecks !== 0) return;
         if (target === 'memory' && !worker && assets && !assets.ready(context)) return;
-        round.outputComplete = true;
+        // A later output can fail to load its plugins before outputOptions
+        // runs. The previous output alone must never settle the whole build.
+        round.completedOutputs++;
+        round.outputComplete = round.completedOutputs >= round.expectedOutputs;
         updateProgress(phase.finalize);
     }
 
@@ -459,6 +473,7 @@ function createBuildPlugin(options: PluginOptions) {
         resolvedOutDir = path.resolve(root, outDir);
         logLevel = level ?? 'info';
         buildLogger = config.logger;
+        configuredBuild = build;
         worker = config.isWorker ? config.worker : undefined;
         standalonePlugins = worker && mode === 'legacy' ? new WeakSet() : undefined;
         watching = !worker && !!build.watch;
@@ -482,12 +497,14 @@ function createBuildPlugin(options: PluginOptions) {
 
     let watchLogger: ResolvedConfig['logger'] | undefined;
     function watchOutputError(error: unknown) {
+        const writeFailed = isWriteError(error, round.diskWrites.values());
+        if (writeFailed) watchTasks.diskError();
         if (!round.bar) return;
         // Rollup can reject normalized options before renderStart, without any
         // error hook. Vite forwards its watcher ERROR to the build logger.
         const invalidOptions = round.outputsAwaitingRender > 0 && activeOutputOptionsHooks === 0 &&
             error instanceof Error && error.name === 'RollupError' && Reflect.get(error, 'code') === 'INVALID_OPTION';
-        if (invalidOptions || isWriteError(error, round.diskWrites.values())) finishBuild(false);
+        if (invalidOptions || writeFailed) finishBuild(false);
     }
 
     const completion: Plugin = {
@@ -555,8 +572,10 @@ function createBuildPlugin(options: PluginOptions) {
                 // Vite reads the shared worker output after resolving the worker's plugins.
                 if (worker) observeWorkerOutput(worker.rolldownOptions ?? worker.rollupOptions, !!assets);
                 // Vite has expanded library formats into concrete outputs here.
-                const task = rolldownWatch && Array.isArray(input.output) && input.output.length > 1 ? createWatchTask() : undefined;
                 const watch = input.watch;
+                const task = rolldownWatch && Array.isArray(input.output) && input.output.length > 1
+                    ? watchTasks.createTask(watch || {})
+                    : undefined;
                 let taskRound: Round | undefined;
                 const closing = watching ? watchClose(() => taskRound ?? round, current => finishBuild(false, current), formatClosed) : undefined;
                 const start = {
@@ -566,12 +585,11 @@ function createBuildPlugin(options: PluginOptions) {
                         renderStart: { order: 'pre' as const, handler() { round.outputsAwaitingRender--; } },
                     }),
                     ...(task && {
-                        buildStart: { order: 'pre' as const, handler(input: { cwd?: string }) {
-                            taskRound = round = task.begin(input);
+                        closeWatcher: task.close,
+                        buildStart: { order: 'pre' as const, sequential: true, handler(this: Rolldown.PluginContext, input: { cwd?: string }) {
+                            taskRound = round = task.begin(input, this.meta.rolldownVersion);
                             formatRounds.set(input, taskRound);
                         } },
-                        // Even a module that fails to parse remains watched for a repair.
-                        buildEnd(this: { getModuleIds(): Iterable<string> }) { task.modules(this.getModuleIds()); },
                     }),
                     // Even an earlier user plugin with order: 'pre' can reject a
                     // later format before renderStart. Invalidate the prior output first.
@@ -588,12 +606,18 @@ function createBuildPlugin(options: PluginOptions) {
                 const plugins = Array.isArray(original) ? original : [original];
                 const end = closing ? {
                     ...completion, closeBundle: closing.end,
-                    ...(task && { outputOptions: {
-                        order: 'post' as const,
-                        handler(output: Rolldown.OutputOptions) {
-                            if (output.plugins) return { ...output, plugins: task.track(output.plugins) };
+                    ...(task && {
+                        buildEnd: { order: 'post' as const, sequential: true, handler(this: Rolldown.PluginContext) {
+                            return task.scan(this);
+                        } },
+                        renderError: { order: 'post' as const, handler: task.synchronize },
+                        outputOptions: {
+                            order: 'post' as const,
+                            handler(output: Rolldown.OutputOptions) {
+                                return { ...output, plugins: [task.track(output.plugins ?? []), task.outputObserver] };
+                            },
                         },
-                    } }),
+                    }),
                 } : completion;
                 const configured = [start, ...plugins, end];
                 const known = standalonePlugins;
@@ -640,7 +664,8 @@ function createBuildPlugin(options: PluginOptions) {
             if (known) unobservedWorkerPlugins = (input as { plugins: Plugin[] }).plugins.some(plugin => !known.has(plugin));
             // In Vite 7+ applyToEnvironment receives a preliminary environment.
             // buildStart exposes the actual watcher environment and its logger.
-            const logger = (this as { environment?: { logger: ResolvedConfig['logger'] } }).environment?.logger;
+            const environment = (this as { environment?: { config: ResolvedConfig; logger: ResolvedConfig['logger'] } }).environment;
+            const logger = environment?.logger;
             if (watching && logger && logger !== watchLogger) {
                 logger.error = observeWatchErrors(logger, watchOutputError);
                 watchLogger = logger;
@@ -648,6 +673,7 @@ function createBuildPlugin(options: PluginOptions) {
             round = formatRounds.get(input) ?? newRound();
             if (round.started) return;
             round.started = true;
+            if (!watching && !worker) round.expectedOutputs = plannedOutputs(environment?.config.build ?? configuredBuild);
             round.interactive = logLevel === 'info' && canRedraw(stream);
             cachePath = cacheForInput(input);
             Object.assign(round, getCacheData(cachePath, legacyCacheRoot));

@@ -26,6 +26,8 @@ function fixture(t) {
     const messages = [];
     const warnings = [];
     let callbacks = 0;
+    let notifyCompletion;
+    const firstCompletion = new Promise(resolve => { notifyCompletion = resolve; });
     const options = {
         format: ':percent',
         renderThrottle: 0,
@@ -36,10 +38,12 @@ function fixture(t) {
             cursorTo: () => undefined,
             clearLine: () => undefined,
         },
-        callback() { callbacks++; },
+        callback() { callbacks++; notifyCompletion(); },
     };
 
-    function run({ banner = '', validationError, warningHook = 'onwarn', outputPlugins, withProgress = true } = {}) {
+    function run({
+        banner = '', validationError, warningHook = 'onwarn', outputPlugins, withProgress = true, write = false, watch,
+    } = {}) {
         messages.length = 0;
         warnings.length = 0;
         function receiveWarning(warning, forward) {
@@ -71,7 +75,8 @@ function fixture(t) {
             customLogger: createLogger('silent'),
             plugins,
             build: {
-                write: false,
+                write,
+                watch,
                 minify: false,
                 target: 'esnext',
                 lib: { entry, formats: ['es'], fileName: 'library' },
@@ -83,7 +88,33 @@ function fixture(t) {
         });
     }
 
-    return { root, entry, countsDir, messages, warnings, run, callbacks: () => callbacks };
+    return { root, entry, countsDir, messages, warnings, options, run, firstCompletion, callbacks: () => callbacks };
+}
+
+async function watchFirstBuild(project, withProgress, outputPlugins) {
+    const watch = { chokidar: { usePolling: true, interval: 100 } };
+    const watcher = await project.run({ withProgress, outputPlugins, watch, write: true });
+    try {
+        await new Promise((resolve, reject) => {
+            const timeout = setTimeout(() => reject(new Error('Timed out waiting for the first watch build')), 15000);
+            watcher.on('event', event => {
+                if (event.code !== 'BUNDLE_END' && event.code !== 'ERROR') return;
+                if (event.code === 'ERROR') {
+                    clearTimeout(timeout);
+                    reject(event.error);
+                } else {
+                    // Vite starts result.close() on BUNDLE_END without awaiting
+                    // closeBundle or the completion callback in that hook.
+                    Promise.resolve(withProgress && project.firstCompletion).then(() => {
+                        clearTimeout(timeout);
+                        resolve();
+                    });
+                }
+            });
+        });
+    } finally {
+        await watcher.close();
+    }
 }
 
 test('a valid in-memory output completes without writing a bundle', async t => {
@@ -122,7 +153,151 @@ test('write: false preserves private getters on a reusable third-party output pl
     assert.equal(fs.existsSync(path.join(project.root, 'dist')), false);
 });
 
+test('watch preserves private getters across multiple output hook wrappers', async t => {
+    const project = fixture(t);
+    const calls = [];
+    class OutputPlugin {
+        #name = 'class-output-plugin';
+        get name() { return this.#name; }
+        outputOptions(output) {
+            calls.push('options');
+            return output;
+        }
+        generateBundle() {
+            calls.push('generate');
+            this.emitFile({ type: 'asset', fileName: 'notes.txt', source: 'from the output plugin' });
+        }
+    }
+    const outputPlugins = [new OutputPlugin()];
+    const asset = path.join(project.root, 'dist', 'notes.txt');
+    for (const withProgress of [false, true]) {
+        calls.length = 0;
+        await watchFirstBuild(project, withProgress, outputPlugins);
+        assert.deepEqual(calls, ['options', 'generate']);
+        assert.equal(fs.readFileSync(asset, 'utf8'), 'from the output plugin');
+    }
+});
+
+// Some plugin factories expose hook metadata through a proxy (for example,
+// Vue reactive refs). Its public value can differ from the own data descriptor.
+function hookWithProxyMetadata(handler, property, stored, exposed) {
+    return new Proxy({ handler, [property]: stored }, {
+        get(target, key, receiver) {
+            return key === property ? exposed : Reflect.get(target, key, receiver);
+        },
+    });
+}
+
+for (const proxied of [false, true]) {
+    const metadata = proxied ? 'proxied' : 'inherited';
+    test(`watch respects ${metadata} order on an object-form output hook`, async t => {
+        const project = fixture(t);
+        const calls = [];
+        class PrepareAsset {
+            #order = 'pre';
+            get order() { return this.#order; }
+            handler() {
+                calls.push('prepare');
+                this.emitFile({ type: 'asset', fileName: 'notes.txt', source: 'prepared' });
+            }
+        }
+        const hook = proxied
+            ? hookWithProxyMetadata(PrepareAsset.prototype.handler, 'order', 'post', 'pre')
+            : Object.freeze(new PrepareAsset());
+        const outputPlugins = [
+            { name: 'consume-notes', generateBundle(_options, bundle) {
+                calls.push('consume');
+                assert.equal(bundle['notes.txt']?.source, 'prepared');
+            } },
+            { name: 'prepare-notes', generateBundle: hook },
+        ];
+        for (const withProgress of [false, true]) {
+            calls.length = 0;
+            await watchFirstBuild(project, withProgress, outputPlugins);
+            assert.deepEqual(calls, ['prepare', 'consume']);
+            assert.equal(fs.readFileSync(path.join(project.root, 'dist/notes.txt'), 'utf8'), 'prepared');
+            assert.equal(project.callbacks(), Number(withProgress));
+        }
+    });
+
+    // Vite 7 uses Rollup with native hook filter support. Supplying the
+    // transform through options makes Rollup read its metadata directly.
+    if (!version.startsWith('7.')) continue;
+    test(`a bundled transform retains its ${metadata} module filter and output`, async t => {
+        const project = fixture(t);
+        const content = path.join(project.root, 'content.js');
+        fs.writeFileSync(project.entry, "export { default } from './content.js';");
+        fs.writeFileSync(content, "export default 'unprocessed-content';");
+        const calls = [];
+        const filter = { id: /content\.js$/ };
+        class TransformContent {
+            #filter = filter;
+            get filter() { return this.#filter; }
+            handler(code, id) {
+                calls.push(id);
+                return code.replace('unprocessed-content', 'compiled-content');
+            }
+        }
+        const hook = proxied
+            ? hookWithProxyMetadata(TransformContent.prototype.handler, 'filter', { id: /unrelated\.js$/ }, filter)
+            : Object.freeze(new TransformContent());
+        const transform = { name: 'content-only', transform: hook };
+        const supplyTransform = { name: 'supply-transform', options(input) {
+            return { ...input, plugins: [...input.plugins, transform] };
+        } };
+        const artifacts = [];
+        for (const withProgress of [false, true]) {
+            calls.length = 0;
+            const result = await build({
+                root: project.root, configFile: false, logLevel: 'silent',
+                plugins: withProgress ? [progress(project.options), supplyTransform] : [supplyTransform],
+                build: { write: false, lib: { entry: project.entry, formats: ['es'], fileName: 'library' } },
+            });
+            const { output } = Array.isArray(result) ? result[0] : result;
+            artifacts.push(output.map(chunk => [chunk.fileName, chunk.code]));
+            assert.match(output[0].code, /compiled-content/);
+            assert.deepEqual(calls.map(id => path.basename(id)), ['content.js']);
+            assert.equal(project.callbacks(), Number(withProgress));
+        }
+        assert.deepEqual(artifacts[1], artifacts[0]);
+    });
+}
+
 if (supportsOutputValidation) {
+    test('a strict warning while loading the second output plugin cannot complete a disk build', async t => {
+        const project = fixture(t);
+        const error = new Error('input hook in an output plugin');
+        const written = [];
+        await assert.rejects(build({
+            root: project.root,
+            configFile: false,
+            cacheDir: path.dirname(project.countsDir),
+            customLogger: createLogger('silent'),
+            plugins: [progress(project.options), {
+                name: 'record-outputs',
+                writeBundle({ format }) { written.push(format); },
+            }],
+            build: {
+                lib: { entry: project.entry, fileName: 'library' },
+                rollupOptions: {
+                    output: [
+                        { format: 'es' },
+                        { format: 'cjs', plugins: [{ name: 'input-only-hook', buildStart: () => undefined }] },
+                    ],
+                    onwarn(warning, forward) {
+                        if (warning.code === 'INPUT_HOOK_IN_OUTPUT_PLUGIN') throw error;
+                        forward(warning);
+                    },
+                },
+            },
+        }), reason => reason === error);
+        assert.deepEqual(written, ['es']);
+        assert.equal(project.callbacks(), 0);
+        assert.doesNotMatch(project.messages.join(''), /100%|Build successful/);
+        assert.equal(project.messages.filter(line => line.includes('Build failed')).length, 1);
+        assert.equal(fs.existsSync(project.countsDir), false);
+    });
+
     for (const warningHook of ['onwarn', 'onLog', 'plugin onLog']) {
         test(`an in-memory output validation error thrown by ${warningHook} preserves the previous successful build`, async t => {
             const project = fixture(t);

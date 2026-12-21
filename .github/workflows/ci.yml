@@ -51,6 +51,33 @@ jobs:
       - name: Test the Vue 2 example
         run: pnpm --dir examples/vite-vue2 test
 
+  platforms:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    name: Check on ${{ matrix.os }}
+    defaults:
+      run:
+        # Windows runners default to PowerShell. Reuse the bash steps of the build job.
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install the pinned pnpm version
+        run: |
+          package_manager=$(node -p 'require("./package.json").packageManager')
+          npm install --prefix "$RUNNER_TEMP/pnpm" --no-audit --no-fund "$package_manager"
+          echo "$RUNNER_TEMP/pnpm/node_modules/.bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run check
+
   compatibility:
     needs: build
     runs-on: ubuntu-latest

@@ -38,7 +38,7 @@ export function createReporter({ callback, stream }: Settings) {
             } catch (error) {
                 reportFailure(bar, round, target);
                 if (!target.watching) throw error;
-                // Vite starts a watch result's close without awaiting the promise.
+                // Before 8.4.5, Vite starts a watch result's close without awaiting the promise.
                 // Deliver the original diagnostic through Vite and allow the next edit.
                 const diagnostic = error instanceof Error ? error : new Error(String(error), { cause: error });
                 target.logger.error(diagnostic.message, { error: diagnostic });

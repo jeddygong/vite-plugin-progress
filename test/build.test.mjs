@@ -410,7 +410,7 @@ test('the summary follows a relative file set by another outputOptions hook', as
     assert.deepEqual(project.messages, [`Build successful. Please see ${dir} directory\n`]);
 });
 
-if (vite.version.startsWith('8.')) {
+if (Number.parseInt(vite.version, 10) >= 8) {
     test('the summary resolves a relative output directory against the Rolldown cwd', async t => {
         const project = fixture(t);
         const cwd = path.join(project.root, 'custom-cwd');

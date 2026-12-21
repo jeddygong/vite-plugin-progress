@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pack } from '../scripts/pack.mjs';
 
-const defaults = ['5.0.0', '5.4.21', '6.4.0', '6.4.6', '7.3.0', '7.3.8', '8.0.0', '8.4.1', '8.4.3'];
+const defaults = ['5.0.0', '5.4.21', '6.4.0', '6.4.6', '7.3.0', '7.3.8', '8.0.0', '8.4.1', '8.4.3', '8.4.5'];
 const buildTests = ['build.test.mjs', 'late-output.test.mjs', 'output-validation.test.mjs', 'worker-output.test.mjs'];
 const args = process.argv.slice(2);
 const archive = args[0] === '--tarball' ? args.splice(0, 2)[1] : undefined;

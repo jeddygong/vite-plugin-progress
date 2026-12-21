@@ -20,7 +20,7 @@ Show progress for `vite build` and `vite build --watch` in your terminal. In CI 
 | `^5.0.0` | 18.x / 20+ | 5.0.0, 5.4.21 |
 | `^6.4.0` | 18.x / 20.x / 22+ | 6.4.0, 6.4.6 |
 | `^7.3.0` | 20.19+ (20.x) / 22.12+ | 7.3.0, 7.3.8 |
-| `^8.0.0` | 20.19+ (20.x) / 22.12+ | 8.0.0, 8.4.1, 8.4.3 |
+| `^8.0.0` | 20.19+ (20.x) / 22.12+ | 8.0.0, 8.4.1, 8.4.3, 8.4.5 |
 
 If Vite 5.0.0 reports an `FSWatcher` type error with newer `@types/node`, try Vite 5.4.21. The 5.0.0 tests use TypeScript 5.3.3 and `@types/node` 18.17.19.
 
@@ -105,7 +105,7 @@ The plugin runs only during builds. Run `pnpm exec vite build` in an interactive
 
 **What happens after a failed watch build?**
 
-Run `pnpm exec vite build --watch` to start a new count on each rebuild. Progress reaches 100% and the callback fires once after all outputs complete. A failed build keeps the last successful counts. Fix the file to trigger another build. If the completion callback fails while Vite closes a watch result in the background, the plugin sends the error to Vite’s logger and keeps watching.
+Run `pnpm exec vite build --watch` to start a new count on each rebuild. Progress reaches 100% and the callback fires once after all outputs complete. A failed build keeps the last successful counts. Fix the file to trigger another build. If the completion callback fails while Vite closes a watch result, the plugin sends the error to Vite’s logger and keeps watching.
 
 Vite 7 honors the effective Rollup watch `skipWrite` setting and reports successful in-memory builds without an output directory.
 

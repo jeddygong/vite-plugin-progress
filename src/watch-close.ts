@@ -1,9 +1,10 @@
 import type { Plugin } from 'vite';
 import { wrapHooks } from './hooks';
 
-// Vite starts closing a successful watch result without waiting for the close
-// before the next edit. Rollup creates fresh options for every rebuild, while
-// Rolldown reuses one set of hooks per output throughout the watch session.
+// Before 8.4.5, Vite starts closing a successful watch result without waiting
+// for the close before the next edit. Rollup creates fresh options for every
+// rebuild, while Rolldown reuses one set of hooks per output throughout the
+// watch session.
 export function watchClose<Round>(current: () => Round, failed: (round: Round) => void, closed: (round: Round) => void | Promise<void>) {
     interface Closing {
         round: Round;

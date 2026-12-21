@@ -10,7 +10,10 @@ import { build, createLogger, version } from 'vite';
 import esmProgress from 'vite-plugin-progress';
 
 const { default: cjsProgress } = createRequire(import.meta.url)('vite-plugin-progress');
-const rolldown = version.startsWith('8.');
+const [major, minor, patch] = version.split('.').map(part => Number.parseInt(part, 10));
+const rolldown = major >= 8;
+// Vite 8.4.5 waits for each watch result to close before it ends the cycle.
+const closesBeforeRebuild = major > 8 || (major === 8 && (minor > 4 || (minor === 4 && patch >= 5)));
 
 async function waitFor(predicate, message) {
     const deadline = Date.now() + 15000;
@@ -91,7 +94,7 @@ function createFixture(t, logLevel = 'info', onComplete, root = fs.mkdtempSync(p
     }
 
     async function expectOutcome(successes, failures) {
-        // Vite starts closing each successful bundle without awaiting it.
+        // Before 8.4.5, Vite starts closing each successful bundle without awaiting it.
         await waitFor(() => callbacks >= successes, `expected ${successes} successful callbacks`);
         assert.equal(callbacks, successes);
         assert.equal(errors.length, failures);
@@ -490,7 +493,9 @@ function gate() {
 
 for (const [secondFails, formats] of [[false, ['es']], [true, ['es']], [false, ['es', 'cjs']]]) {
     const outcome = secondFails ? 'fails while an older close finishes' : 'finishes before an older close';
-    test(`watch keeps each result when a rebuild ${outcome} (${formats.join('+')})`, async t => {
+    test(`watch keeps each result when a rebuild ${outcome} (${formats.join('+')})`, {
+        skip: closesBeforeRebuild && 'Vite 8.4.5 closes each watch result before it rebuilds',
+    }, async t => {
         const project = createFixture(t);
         // Rolldown closes and reports each format separately.
         const perEdit = rolldown ? formats.length : 1;

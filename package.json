@@ -29,7 +29,7 @@
   "packageManager": "pnpm@8.15.9",
   "scripts": {
     "dev": "pnpm run build --watch --ignore-watch examples",
-    "build": "tsup src/index.ts --dts --format cjs,esm --clean --shims",
+    "build": "tsup src/index.ts --dts --format cjs,esm --clean",
     "lint": "eslint src test scripts --ext .ts,.mjs",
     "typecheck": "tsc --noEmit",
     "test": "pnpm run build && node --test test/build.test.mjs test/late-output.test.mjs test/output-validation.test.mjs test/worker-output.test.mjs test/consumer/watch.test.mjs test/package.test.mjs test/release.test.mjs",

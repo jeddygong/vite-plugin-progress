@@ -7,7 +7,6 @@ import { createAssetTracker } from './assets';
 import { getCacheData, getCachePath, setCacheData } from './cache';
 import { mapPlugins, wrapHooks } from './hooks';
 import { watchClose } from './watch-close';
-import { watchInputs } from './watch-inputs';
 import {
     legacyWorkerSetup, observeWorkerOutput, prepareLegacyWorkers, registerLegacyWorkerSetup,
     workerAssets, workerOutputGenerated,
@@ -126,6 +125,12 @@ const phase = {
     write: 0.95,
     finalize: 0.99,
 };
+
+// Hooks of progress and its observers that read the current round.
+const roundHooks = [
+    'buildStart', 'transform', 'buildEnd', 'outputOptions', 'renderStart', 'renderChunk', 'renderError',
+    'generateBundle', 'writeBundle', 'closeBundle',
+];
 
 class BuildProgressBar extends progress {
     private readonly startedAt = Date.now();
@@ -298,13 +303,13 @@ function createBuildPlugin(options: PluginOptions) {
     };
 
     let sequence = 0;
-    function newRound(expectedCloses = 1) {
+    function newRound(format?: string) {
         return {
             id: ++sequence,
+            // Set when Rolldown watches this output format separately from the others.
+            format,
             bar: undefined as progress | undefined,
             started: false,
-            closed: 0,
-            expectedCloses,
             outputDirs: new Set<string>(),
             generators: new Map<string, number>(),
             diskWrites: new Map<string, string>(),
@@ -339,8 +344,8 @@ function createBuildPlugin(options: PluginOptions) {
     let worker: ResolvedConfig['worker'] | undefined;
     let standalonePlugins: WeakSet<object> | undefined;
     let unobservedWorkerPlugins = false;
-    const watchTasks = watchInputs(newRound);
     const formatRounds = new WeakMap<object, Round>();
+    const formatWatches = new Set<{ round: Round }>();
     let rolldownWatch = false;
     let skipOutputs = false;
     let assets: ReturnType<typeof createAssetTracker> | undefined;
@@ -505,14 +510,16 @@ function createBuildPlugin(options: PluginOptions) {
 
     let watchLogger: ResolvedConfig['logger'] | undefined;
     function watchOutputError(error: unknown) {
-        const writeFailed = isWriteError(error, round.diskWrites.values());
-        if (writeFailed) watchTasks.diskError();
-        if (!round.bar) return;
-        // Rollup can reject normalized options before renderStart, without any
-        // error hook. Vite forwards its watcher ERROR to the build logger.
-        const invalidOptions = round.outputsAwaitingRender > 0 && activeOutputOptionsHooks === 0 &&
-            error instanceof Error && error.name === 'RollupError' && Reflect.get(error, 'code') === 'INVALID_OPTION';
-        if (invalidOptions || writeFailed) finishBuild(false);
+        // Each Rolldown format writes its own output. Fail the round that was writing.
+        const rounds = formatWatches.size ? [...formatWatches].map(watch => watch.round) : [round];
+        for (const current of rounds) {
+            if (!current.bar) continue;
+            // Rollup can reject normalized options before renderStart, without any
+            // error hook. Vite forwards its watcher ERROR to the build logger.
+            const invalidOptions = current.outputsAwaitingRender > 0 && activeOutputOptionsHooks === 0 &&
+                error instanceof Error && error.name === 'RollupError' && Reflect.get(error, 'code') === 'INVALID_OPTION';
+            if (invalidOptions || isWriteError(error, current.diskWrites.values())) finishBuild(false, current);
+        }
     }
 
     const completion: Plugin = {
@@ -540,9 +547,7 @@ function createBuildPlugin(options: PluginOptions) {
     };
 
     function formatClosed(current: Round) {
-        if (++current.closed === current.expectedCloses) {
-            return finishBuild(current.pendingChecks === 0 && (current.outputComplete || skipOutputs), current);
-        }
+        return finishBuild(current.pendingChecks === 0 && (current.outputComplete || skipOutputs), current);
     }
 
     function observeLog<Args extends unknown[], Result>(handler: (...args: Args) => Result) {
@@ -579,24 +584,29 @@ function createBuildPlugin(options: PluginOptions) {
                 skipOutputs = watching && !rolldownWatch && !!input.watch && input.watch.skipWrite === true;
                 // Vite reads the shared worker output after resolving the worker's plugins.
                 if (worker) observeWorkerOutput(worker.rolldownOptions ?? worker.rollupOptions, !!assets);
-                // Vite has expanded library formats into concrete outputs here.
-                const watch = input.watch;
-                const task = rolldownWatch && Array.isArray(input.output) && input.output.length > 1
-                    ? watchTasks.createTask(watch || {})
+                // Vite has expanded library formats into concrete outputs here. Rolldown
+                // calls this hook for each output and watches them in concurrent tasks.
+                // Like Vite's own watch log, report each format separately.
+                const formatWatch = rolldownWatch && Array.isArray(input.output) && input.output.length > 1
+                    ? { round: newRound(), format: 'es' }
                     : undefined;
-                let taskRound: Round | undefined;
-                const closing = watching ? watchClose(() => taskRound ?? round, current => finishBuild(false, current), formatClosed) : undefined;
+                // Progress hooks are synchronous. Point them at this format's round on each call.
+                const bindRound = wrapHooks(roundHooks, handler => function (...args) {
+                    if (formatWatch) round = formatWatch.round;
+                    return handler.apply(this, args);
+                });
+                const closing = watching ? watchClose(() => formatWatch?.round ?? round, current => finishBuild(false, current), formatClosed) : undefined;
                 const start = {
                     name: 'vite-plugin-progress:output-start',
                     ...closing?.start,
                     ...(watching && !rolldownWatch && {
                         renderStart: { order: 'pre' as const, handler() { round.outputsAwaitingRender--; } },
                     }),
-                    ...(task && {
-                        closeWatcher: task.close,
-                        buildStart: { order: 'pre' as const, sequential: true, handler(this: Rolldown.PluginContext, input: { cwd?: string }) {
-                            taskRound = round = task.begin(input, this.meta.rolldownVersion);
-                            formatRounds.set(input, taskRound);
+                    ...(formatWatch && {
+                        closeWatcher() { formatWatches.delete(formatWatch); },
+                        buildStart: { order: 'pre' as const, handler(input: object) {
+                            round = formatWatch.round = newRound(formatWatch.format);
+                            formatRounds.set(input, round);
                         } },
                     }),
                     // Even an earlier user plugin with order: 'pre' can reject a
@@ -610,35 +620,30 @@ function createBuildPlugin(options: PluginOptions) {
                     },
                 };
                 const tracked = trackPlugins(input.plugins);
-                const original = (closing?.track ?? trackClose)(task ? task.track(tracked) : tracked);
+                const original = (closing?.track ?? trackClose)(tracked);
                 const plugins = Array.isArray(original) ? original : [original];
                 const end = closing ? {
                     ...completion, closeBundle: closing.end,
-                    ...(task && {
-                        buildEnd: { order: 'post' as const, sequential: true, handler(this: Rolldown.PluginContext) {
-                            return task.scan(this);
-                        } },
-                        renderError: { order: 'post' as const, handler: task.synchronize },
+                    ...(formatWatch && {
                         outputOptions: {
                             order: 'post' as const,
                             handler(output: Rolldown.OutputOptions) {
-                                return { ...output, plugins: [task.track(output.plugins ?? []), task.outputObserver] };
+                                // Rolldown resolves each task's output once, before its first build.
+                                formatWatch.format = output.format ?? 'es';
+                                return output.plugins ? { ...output, plugins: bindRound(output.plugins) } : output;
                             },
                         },
                     }),
                 } : completion;
                 const configured = [start, ...plugins, end];
                 const known = standalonePlugins;
+                if (formatWatch) formatWatches.add(formatWatch);
                 return {
                     ...input,
-                    ...(task && watch && { watch: { ...watch, onInvalidate(id: string) {
-                        task.invalidate(id);
-                        watch.onInvalidate?.(id);
-                    } } }),
                     plugins: known ? mapPlugins(configured, plugin => {
                         known.add(plugin);
                         return plugin;
-                    }) : configured,
+                    }) : formatWatch ? bindRound(configured) : configured,
                     ...(assets && input.onLog && { onLog: observeLog(input.onLog) }),
                     ...(assets && input.onwarn && { onwarn: observeLog(input.onwarn) }),
                 };
@@ -682,9 +687,13 @@ function createBuildPlugin(options: PluginOptions) {
             if (round.started) return;
             round.started = true;
             if (!watching && !worker) round.expectedOutputs = plannedOutputs(environment?.config.build ?? configuredBuild);
-            round.interactive = logLevel === 'info' && canRedraw(stream);
-            cachePath = cacheForInput(input);
-            Object.assign(round, getCacheData(cachePath, legacyCacheRoot));
+            // Concurrent formats would overwrite each other's bar. Their counts
+            // also differ from a full build, so they leave the cache unchanged.
+            round.interactive = !round.format && logLevel === 'info' && canRedraw(stream);
+            if (!round.format) {
+                cachePath = cacheForInput(input);
+                Object.assign(round, getCacheData(cachePath, legacyCacheRoot));
+            }
             const columns = stream.columns ?? 80;
             const template = format || defaultFormat(columns, round.cacheTransformCount + round.cacheChunkCount > 0);
             // @types/progress requires a full Node writable. Rendering only uses
@@ -784,7 +793,7 @@ function createBuildPlugin(options: PluginOptions) {
     function reportFailure(bar: progress, current: Round) {
         bar.terminate();
         if (logLevel !== 'silent') {
-            const message = 'Build failed. Please check the error message';
+            const message = `Build failed${label(current)}. Please check the error message`;
             stream.write((current.interactive ? colors.red(colors.bold(message)) : message) + '\n');
         }
     }
@@ -809,13 +818,13 @@ function createBuildPlugin(options: PluginOptions) {
         }
 
         bar.update(1, tokens(current));
-        if (current.id > lastCached) {
+        if (!current.format && current.id > lastCached) {
             lastCached = current.id;
             setCacheData(cachePath, { cacheTransformCount: current.transformCount, cacheChunkCount: current.chunkCount });
         }
         if (logLevel !== 'info') return;
         const directories = [...current.outputDirs].sort();
-        let message = 'Build successful.';
+        let message = `Build successful${label(current)}.`;
         if (directories.length === 1) {
             const directory = directories[0] === resolvedOutDir ? outDir : directories[0];
             message += ` Please see ${directory} directory`;
@@ -823,5 +832,9 @@ function createBuildPlugin(options: PluginOptions) {
             message += ` Output written to ${directories.join(', ')}`;
         }
         stream.write((current.interactive ? colors.cyan(colors.bold(message)) : message) + '\n');
+    }
+
+    function label(current: Round) {
+        return current.format ? ` (${current.format})` : '';
     }
 }

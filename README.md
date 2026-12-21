@@ -31,7 +31,7 @@ If Vite 5.0.0 reports an `FSWatcher` type error with newer `@types/node`, try Vi
 - **Source directory** — `srcDir` resolves against Vite's `root` instead of the working directory. The first build no longer scans it.
 - **Output paths** — Success messages list each actual output directory once, including `output.dir` overrides. With `build.write: false`, the message omits directories.
 - **Cache** — The plugin stores counts by project and environment under `<cacheDir>/vite-plugin-progress/`. Failures preserve the last successful counts. Parent client builds, including Vite 5, can read the project's `node_modules/.progress/index.json` if the new cache is missing. No manual migration is needed.
-- **Callback** — Each environment calls `callback(bar)` once after all its outputs succeed, including on watch rebuilds. The plugin waits for a returned promise before rendering 100%, updating the cache or reporting success. A thrown error or rejected promise fails a one-shot build. Use `bar.interrupt(message)` to print above an interactive bar. When the bar is hidden, the message is suppressed. TypeScript infers `bar.curr`, `bar.total` and `bar.complete`. You can also import the `ProgressBar` type from the plugin.
+- **Callback** — Each environment calls `callback(bar)` once after all its outputs succeed, including on watch rebuilds. In Vite 8 watch mode, each library format calls it separately. The plugin waits for a returned promise before rendering 100%, updating the cache or reporting success. A thrown error or rejected promise fails a one-shot build. Use `bar.interrupt(message)` to print above an interactive bar. When the bar is hidden, the message is suppressed. TypeScript infers `bar.curr`, `bar.total` and `bar.complete`. You can also import the `ProgressBar` type from the plugin.
 
 ## Getting started
 
@@ -91,7 +91,7 @@ export default {
 | `renderThrottle` | `16` | Minimum milliseconds between updates. Use `0` to disable throttling. Negative and non-finite values use the default interval. |
 | `clear` | `false` | Clear the bar's line when it finishes. |
 | `stream` | `process.stderr` | Accepts a stream with a `write(text)` method. Custom streams can be typed independently of `@types/node`. |
-| `callback` | None | Called once per successful environment build with that environment's progress bar. |
+| `callback` | None | Called once per successful environment build with that environment's progress bar. In Vite 8 watch mode, each library format calls it separately. |
 
 `format` accepts the [node-progress](https://github.com/tj/node-progress#tokens) tokens `:bar`, `:current`, `:total`, `:percent`, `:elapsed`, `:eta` and `:rate`. Times are in seconds. Use `:transformCur` and `:chunkCur` for this build's transform and chunk counts. The previous successful build supplies `:transformTotal` and `:chunkTotal`, which start at zero without a cache.
 
@@ -107,11 +107,13 @@ The plugin runs only during builds. Run `pnpm exec vite build` in an interactive
 
 Run `pnpm exec vite build --watch` to start a new count on each rebuild. Progress reaches 100% and the callback fires once after all outputs complete. A failed build keeps the last successful counts. Fix the file to trigger another build. If the completion callback fails while Vite closes a watch result in the background, the plugin sends the error to Vite’s logger and keeps watching.
 
-Vite 7 honors the effective Rollup watch `skipWrite` setting and reports successful in-memory builds without an output directory. Vite 8 can rebuild library formats separately. When only one format watches a changed file, that format can complete the rebuild and trigger its callback. If one format clears another's files in a shared output directory, consider setting `build.emptyOutDir: false` for watch mode and cleaning stale files before starting the watcher. The plugin leaves this option unchanged.
+Vite 7 honors the effective Rollup watch `skipWrite` setting and reports successful in-memory builds without an output directory.
+
+Vite 8 watches each library format separately and can build formats at the same time. Like Vite's own watch log, the plugin then reports each format on its own line, such as `Build successful (es). Please see dist directory`, and calls `callback` once for each successful format. These rebuilds hide the bar and leave the cache unchanged. When only one format watches a changed file, only that format rebuilds. If one format clears another's files in a shared output directory, consider setting `build.emptyOutDir: false` for watch mode and cleaning stale files before starting the watcher. The plugin leaves this option unchanged.
 
 **How often does the callback run for client and SSR builds?**
 
-In Vite 6–8, each environment has its own progress and cache. When both the client and SSR builds succeed, `callback` runs twice. If only the client succeeds, it runs once. Multiple formats in one environment trigger one callback after all formats succeed. Parallel builds call back in completion order.
+In Vite 6–8, each environment has its own progress and cache. When both the client and SSR builds succeed, `callback` runs twice. If only the client succeeds, it runs once. Multiple formats in one environment trigger one callback after all formats succeed, except in Vite 8 watch mode as described above. Parallel builds call back in completion order.
 
 In Vite 5, concurrent programmatic `build()` calls can share the instance returned by `progress()`. If your code wraps a build hook and delegates to the original hook, create a fresh instance for each concurrent build.
 

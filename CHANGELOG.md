@@ -6,7 +6,7 @@
 
 - **Runtime** — Node.js 18 or later is required (previously 14). The Vite peer range narrows from `>2.0.0-0` to `^5.0.0 || ^6.4.0 || ^7.3.0 || ^8.0.0`, so Vite 2–4 are no longer supported. Vite 7 and 8 require Node.js `^20.19.0 || >=22.12.0`.
 - **Logging** — The plugin no longer sets Vite's `logLevel` to `silent`, so Vite's own build output appears again. The plugin's output follows `logLevel`: at `info`, interactive terminals show the bar while CI and redirected streams receive one result line per build; `warn` and `error` show only failures; `silent` prints nothing.
-- **Callback** — `callback(bar)` runs once per successful environment build, after all of its outputs complete, instead of when the bar fills. Client and SSR builds call it once each. The plugin waits for a returned promise before rendering 100%, updating the cache or reporting success. A thrown error or rejected promise fails a one-shot build. In watch mode the error goes to Vite's logger.
+- **Callback** — `callback(bar)` runs once per successful environment build, after all of its outputs complete, instead of when the bar fills. Client and SSR builds call it once each. In Vite 8 watch mode, each library format calls it separately. The plugin waits for a returned promise before rendering 100%, updating the cache or reporting success. A thrown error or rejected promise fails a one-shot build. In watch mode the error goes to Vite's logger.
 - **Cache** — Counts move from `node_modules/.progress/index.json` to `<cacheDir>/vite-plugin-progress/<hash>.json`, keyed by project root and environment. Parent client builds read the old file until the first successful build writes the new one.
 - **Source directory** — `srcDir` resolves against Vite's `root` instead of the working directory. The first estimate counts modules as Vite transforms them instead of scanning the directory.
 
@@ -14,6 +14,7 @@
 
 - Vite 5–8 support, including the Environment API, Rolldown-based Vite 8 and Web Workers. Each environment and worker entry reports its own progress and keeps its own cache.
 - `vite build --watch` reports every rebuild with its own progress, result line and callback, including overlapping rebuilds, failed writes and `watch.skipWrite`.
+- Vite 8 watches library formats separately. Each format reports its own result line, such as `Build successful (es).`, without a bar and without updating the cache.
 - Disk builds list each directory that received output. In-memory builds (`build.write: false`) report success without a directory.
 - The default format adapts to the terminal width. Custom formats stay unchanged.
 - The ESM and CommonJS entries both ship type declarations and export the `PluginOptions`, `ProgressBar`, `ProgressStream` and `ProgressPlugin` types. `progress()` returns a `ProgressPlugin` instead of Vite's `PluginOption`. It keeps its hooks internal and does not depend on Vite's types. A custom `stream` only needs a `write(text)` method and type-checks without `@types/node`.

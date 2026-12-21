@@ -27,7 +27,8 @@
 ## 从 0.0.7 迁移
 
 - **运行环境**　Node.js 最低版本从 14 提高到 18。请按上表选用 Vite 5、6.4+、7.3+ 或 8。使用 Vite 7 或 8 时，Node.js 20.x 至少需要 20.19，也可以使用 22.12 及以上版本。
-- **日志**　插件保留 Vite 的 `logLevel`。默认的 `info` 在交互式终端显示进度条，在 CI 或重定向时每个环境每轮只输出一行结果。`warn` 和 `error` 只提示失败，`silent` 关闭插件输出。
+- **日志**　0.0.7 会把 Vite 的 `logLevel` 改成 `silent`。现在插件不再修改它，Vite 自身的输出会重新出现，插件自己的输出也遵循 `logLevel`。默认的 `info` 在交互式终端显示进度条，在 CI 或重定向时每个环境每轮只输出一行结果。`warn` 和 `error` 只提示失败，`silent` 关闭插件输出。
+- **源码目录**　`srcDir` 改为相对 Vite 的 `root` 解析，不再相对当前工作目录。首次构建也不再扫描该目录。
 - **输出目录**　成功提示会列出去重后的实际写入目录，包括 `output.dir` 覆盖的路径。`build.write: false` 时不显示目录。
 - **缓存**　计数按项目和环境分开写入 `<cacheDir>/vite-plugin-progress/`，失败时保留上次成功记录。父客户端构建（含 Vite 5）缺少新缓存时会尝试读取项目下的 `node_modules/.progress/index.json`，无需手动迁移。
 - **回调**　每个环境的全部输出成功后调用一次 `callback(bar)`，watch 重建也遵循此规则。插件会等待回调返回的 Promise 完成，再显示 100%、更新缓存并报告成功。回调抛错或 Promise 被拒绝时，单次构建会以原始错误结束。`bar.interrupt(message)` 会在交互式进度条上方打印消息，进度条隐藏时这条消息也会隐藏。TypeScript 可直接推断 `bar.curr`、`bar.total` 和 `bar.complete`，也可从插件导入 `ProgressBar` 类型。

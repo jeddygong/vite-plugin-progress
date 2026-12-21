@@ -10,10 +10,15 @@ import { build, createLogger, version } from 'vite';
 import esmProgress from 'vite-plugin-progress';
 
 const { default: cjsProgress } = createRequire(import.meta.url)('vite-plugin-progress');
-const [major, minor, patch] = version.split('.').map(part => Number.parseInt(part, 10));
-const rolldown = major >= 8;
+const release = version.split('.').map(part => Number.parseInt(part, 10));
+// Compare release numbers only, as test/compat.mjs does.
+function atLeast(...minimum) {
+    const index = minimum.findIndex((part, i) => part !== release[i]);
+    return index < 0 || release[index] > minimum[index];
+}
+const rolldown = atLeast(8);
 // Vite 8.4.5 waits for each watch result to close before it ends the cycle.
-const closesBeforeRebuild = major > 8 || (major === 8 && (minor > 4 || (minor === 4 && patch >= 5)));
+const closesBeforeRebuild = atLeast(8, 4, 5);
 
 async function waitFor(predicate, message) {
     const deadline = Date.now() + 15000;
@@ -470,8 +475,8 @@ test('watch with skipWrite reports in-memory successes and keeps its cache acros
     assert.equal(project.messages.at(-1), 'Build successful.\n');
 });
 
-// Only Vite 7 and 8 carry a nested watch option through when build.watch omits it.
-for (const [skipWrite, expectedWrite] of [[undefined, /^[56]\./.test(version)], [false, true]]) {
+// Only Vite 7.1.4 and later carry a nested watch option through when build.watch omits it.
+for (const [skipWrite, expectedWrite] of [[undefined, !atLeast(7, 1, 4)], [false, true]]) {
     test(`watch uses the effective bundler skipWrite when build.watch.skipWrite is ${skipWrite}`, async t => {
         const project = createFixture(t);
         project.edit('export const value = 1');

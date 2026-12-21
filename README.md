@@ -18,15 +18,17 @@ Show progress for `vite build` and `vite build --watch` in your terminal. In CI 
 | Supported Vite range | Node.js | Vite versions in the test suite |
 | --- | --- | --- |
 | `^5.0.0` | 18.x / 20+ | 5.0.0, 5.4.21 |
-| `^6.4.0` | 18.x / 20.x / 22+ | 6.4.0, 6.4.6 |
-| `^7.3.0` | 20.19+ (20.x) / 22.12+ | 7.3.0, 7.3.8 |
+| `^6.0.1` | 18.x / 20.x / 22+ | 6.0.1, 6.4.6 |
+| `^7.0.0` | 20.19+ (20.x) / 22.12+ | 7.0.0, 7.1.4, 7.3.8 |
 | `^8.0.0` | 20.19+ (20.x) / 22.12+ | 8.0.0, 8.4.1, 8.4.3, 8.4.5 |
 
 If Vite 5.0.0 reports an `FSWatcher` type error with newer `@types/node`, try Vite 5.4.21. The 5.0.0 tests use TypeScript 5.3.3 and `@types/node` 18.17.19.
 
+Vite 6.0.0 is outside the range because its worker builds do not call `applyToEnvironment`. Use 6.0.1 or later.
+
 ## Migrating from 0.0.7
 
-- **Runtime** — The minimum Node.js version rises from 14 to 18. Choose Vite 5, 6.4+, 7.3+ or 8 from the table above. Vite 7 and 8 require Node.js 20.19+ on the 20.x line or Node.js 22.12+.
+- **Runtime** — The minimum Node.js version rises from 14 to 18. Choose Vite 5, 6.0.1+, 7 or 8 from the table above. Vite 7 and 8 require Node.js 20.19+ on the 20.x line or Node.js 22.12+.
 - **Logging** — Version 0.0.7 set Vite's `logLevel` to `silent`. The plugin now leaves it unchanged, so Vite's own output appears again, and its own output follows `logLevel`. At the default `info` level, interactive terminals show the bar and CI or redirected streams get one result line per environment per build. With `warn` or `error`, only failures appear. Use `silent` to disable plugin output.
 - **Source directory** — `srcDir` resolves against Vite's `root` instead of the working directory. The first build no longer scans it.
 - **Output paths** — Success messages list each actual output directory once, including `output.dir` overrides. With `build.write: false`, the message omits directories.
@@ -107,7 +109,7 @@ The plugin runs only during builds. Run `pnpm exec vite build` in an interactive
 
 Run `pnpm exec vite build --watch` to start a new count on each rebuild. Progress reaches 100% and the callback fires once after all outputs complete. A failed build keeps the last successful counts. Fix the file to trigger another build. If the completion callback fails while Vite closes a watch result, the plugin sends the error to Vite’s logger and keeps watching.
 
-Vite 7 honors the effective Rollup watch `skipWrite` setting and reports successful in-memory builds without an output directory.
+Watch builds follow the effective `skipWrite` setting and report in-memory successes without an output directory. From Vite 7.1.4, Vite also reads this setting from `build.rollupOptions.watch`, or `build.rolldownOptions.watch` in Vite 8, when `build.watch` omits it.
 
 Vite 8 watches each library format separately and can build formats at the same time. Like Vite's own watch log, the plugin then reports each format on its own line, such as `Build successful (es). Please see dist directory`, and calls `callback` once for each successful format. These rebuilds hide the bar and leave the cache unchanged. When only one format watches a changed file, only that format rebuilds. If one format clears another's files in a shared output directory, consider setting `build.emptyOutDir: false` for watch mode and cleaning stale files before starting the watcher. The plugin leaves this option unchanged.
 

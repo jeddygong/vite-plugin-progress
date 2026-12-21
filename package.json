@@ -59,7 +59,7 @@
   },
   "homepage": "https://github.com/jeddygong/vite-plugin-progress#readme",
   "peerDependencies": {
-    "vite": "^5.0.0 || ^6.4.0 || ^7.3.0 || ^8.0.0"
+    "vite": "^5.0.0 || ^6.0.1 || ^7.0.0 || ^8.0.0"
   },
   "devDependencies": {
     "@types/node": "^22.19.3",

@@ -253,7 +253,7 @@ export function createBuild(settings: Settings) {
             order: 'post' as const,
             handler<T extends BuildInput>(input: T): T {
                 const { watching, rolldownWatch, worker, assets } = target;
-                // Vite 7 merges rollupOptions.watch with build.watch; Vite 5–6 replace it.
+                // Vite 7.1.4+ merges rollupOptions.watch with build.watch; earlier versions replace it.
                 // Rollup skips output hooks entirely, whereas Rolldown still generates in memory.
                 skipOutputs = watching && !rolldownWatch && !!input.watch && input.watch.skipWrite === true;
                 // Vite reads the shared worker output after resolving the worker's plugins.

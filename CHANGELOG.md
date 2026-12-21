@@ -4,7 +4,7 @@
 
 ### Breaking changes
 
-- **Runtime** — Node.js 18 or later is required (previously 14). The Vite peer range narrows from `>2.0.0-0` to `^5.0.0 || ^6.4.0 || ^7.3.0 || ^8.0.0`, so Vite 2–4 are no longer supported. Vite 7 and 8 require Node.js `^20.19.0 || >=22.12.0`.
+- **Runtime** — Node.js 18 or later is required (previously 14). The Vite peer range narrows from `>2.0.0-0` to `^5.0.0 || ^6.0.1 || ^7.0.0 || ^8.0.0`, so Vite 2–4 and 6.0.0 are no longer supported. Vite 7 and 8 require Node.js `^20.19.0 || >=22.12.0`.
 - **Logging** — The plugin no longer sets Vite's `logLevel` to `silent`, so Vite's own build output appears again. The plugin's output follows `logLevel`: at `info`, interactive terminals show the bar while CI and redirected streams receive one result line per build; `warn` and `error` show only failures; `silent` prints nothing.
 - **Callback** — `callback(bar)` runs once per successful environment build, after all of its outputs complete, instead of when the bar fills. Client and SSR builds call it once each. In Vite 8 watch mode, each library format calls it separately. The plugin waits for a returned promise before rendering 100%, updating the cache or reporting success. A thrown error or rejected promise fails a one-shot build. In watch mode the error goes to Vite's logger. `bar` provides the members of the `ProgressBar` type instead of a node-progress instance.
 - **Cache** — Counts move from `node_modules/.progress/index.json` to `<cacheDir>/vite-plugin-progress/<hash>.json`, keyed by project root and environment. Parent client builds read the old file until the first successful build writes the new one.

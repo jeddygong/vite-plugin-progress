@@ -59,13 +59,13 @@ jobs:
       matrix:
         include:
           - node: '18'
-            vite: '5.0.0 5.4.21 6.4.0 6.4.6'
+            vite: '5.0.0 5.4.21 6.0.1 6.4.6'
           - node: '20.19.0'
-            vite: '5.4.21 6.4.6 7.3.0 7.3.8 8.0.0 8.4.3 8.4.5'
+            vite: '5.4.21 6.4.6 7.0.0 7.1.4 7.3.8 8.0.0 8.4.3 8.4.5'
           - node: '22'
             vite: ''
           - node: '24'
-            vite: '7.3.0 7.3.8 8.0.0 8.4.1 8.4.3 8.4.5'
+            vite: '7.0.0 7.1.4 7.3.8 8.0.0 8.4.1 8.4.3 8.4.5'
     name: Consumer tests on Node ${{ matrix.node }}
     steps:
       - uses: actions/checkout@v7

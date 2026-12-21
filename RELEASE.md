@@ -62,7 +62,7 @@ The plugin relies on the following behavior, which Vite does not document as pub
 | Behavior | Code | Vite |
 | --- | --- | --- |
 | `configResolved` can push plugins to `config.plugins`, which Vite types as read-only. Vite 5 also builds with the scoped copy that replaces the progress entry. | `src/legacy.ts`, `src/environment.ts` | 5–8 |
-| A worker's `configResolved` receives its parent's plugin list. The plugin detects this through the undocumented `mainConfig` property. | `src/environment.ts` | 5–6 |
+| A worker's `configResolved` receives its parent's plugin list. The plugin detects this through the undocumented `mainConfig` property. Vite 6 then calls `applyToEnvironment` for the worker's own plugins, where the plugin adds its worker setup. Vite 6.0.0 skips this call, so the peer range starts at 6.0.1. | `src/environment.ts` | 5–6 |
 | Vite reads `build.rollupOptions` after `configResolved`. An accessor on this property adds the output observer when Vite reads it. | `src/legacy.ts` | 5 |
 | Vite resolves each worker's plugins by calling `worker.plugins(bundleChain)`. The plugin wraps this function to add its setup plugin. | `src/worker.ts` | 5 |
 | All workers share one output configuration. The plugin adds an observer for generated worker bundles to it. | `src/worker.ts` | 5–8 |

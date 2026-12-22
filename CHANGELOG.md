@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 — 2026-12-21
+## 0.1.0 — 2026-12-22
 
 ### Breaking changes
 
@@ -16,7 +16,7 @@
 - `vite build --watch` reports every rebuild with its own progress, result line and callback, including overlapping rebuilds, failed writes and `watch.skipWrite`.
 - Vite 8 watches library formats separately. Each format reports its own result line, such as `Build successful (es).`, without a bar and without updating the cache.
 - Disk builds list each directory that received output. In-memory builds (`build.write: false`) report success without a directory.
-- The default format adapts to the terminal width. Custom formats stay unchanged.
+- The default format adapts to the terminal width. Custom formats keep their template and fill the remaining columns with the bar.
 - The ESM and CommonJS entries both ship type declarations and export the `PluginOptions`, `ProgressBar`, `ProgressStream` and `ProgressPlugin` types. `progress()` returns a `ProgressPlugin` instead of Vite's `PluginOption`. It keeps its hooks internal and does not depend on Vite's types. A custom `stream` only needs a `write(text)` method and type-checks without `@types/node`.
 - Concurrent programmatic Vite 5 builds can share one plugin instance. Each build gets its own bar, callback and cache.
 
@@ -30,6 +30,7 @@
 - The bar uses the displayed width of colored text and expanded counters. Long counts in the default format give way to the bar in narrow terminals.
 - A failure in a later output, write or close hook, a later library format, asset validation or a worker no longer reports success, runs the callback or overwrites the cache. Failed builds keep the last successful counts.
 - Elapsed time and rate are correct when `curr` starts above zero. Numeric options are normalized before rendering. Empty `complete` and `incomplete` characters use the documented `█` and `░` instead of `=` and `-`.
+- Removed `engines.pnpm` from the published `package.json` so Yarn 1 installs no longer warn about an invalid engine.
 
 ### Release tooling
 

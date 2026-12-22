@@ -58,6 +58,20 @@ export default defineConfig({
 
 CommonJS 配置可以用 `const { default: progress } = require('vite-plugin-progress')` 加载插件。
 
+在 Nuxt 3 项目中，将 `progress()` 加入 `nuxt.config.ts` 的 `vite.plugins`。
+
+```ts
+import progress from 'vite-plugin-progress'
+
+export default defineNuxtConfig({
+  vite: {
+    plugins: [progress()]
+  }
+})
+```
+
+已在 `vite-plugin-progress@0.1.0`、Nuxt 3.21.11 和 Vite 7.3.8 下实测通过。执行 `nuxt build` 时，客户端与 SSR 两轮 Vite 构建会分别显示进度条、提示 `.nuxt/dist/client` 与 `.nuxt/dist/server` 输出目录，并在 `node_modules/.cache/vite/{client,server}/vite-plugin-progress/` 下各自保存缓存计数（随后的 Nitro 服务端打包不经过 Vite）。
+
 ## 自定义进度条
 
 ```ts

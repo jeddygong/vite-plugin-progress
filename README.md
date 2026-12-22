@@ -58,6 +58,20 @@ export default defineConfig({
 
 For CommonJS use `const { default: progress } = require('vite-plugin-progress')`.
 
+In Nuxt 3, register `progress()` under `vite.plugins` in `nuxt.config.ts`.
+
+```ts
+import progress from 'vite-plugin-progress'
+
+export default defineNuxtConfig({
+  vite: {
+    plugins: [progress()]
+  }
+})
+```
+
+Verified with `vite-plugin-progress@0.1.0`, Nuxt 3.21.11 and Vite 7.3.8. During `nuxt build`, the client and SSR Vite builds each display a progress bar, report `.nuxt/dist/client` and `.nuxt/dist/server`, and store separate cached counts under `node_modules/.cache/vite/{client,server}/vite-plugin-progress/` (the final Nitro bundle runs outside Vite).
+
 ## Customizing the bar
 
 ```ts

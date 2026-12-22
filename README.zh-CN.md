@@ -85,7 +85,7 @@ export default {
 | 选项 | 默认值 | 说明 |
 | --- | --- | --- |
 | `srcDir` | `src` | 首次估算时优先统计该目录中的模块。支持相对于 Vite `root` 的路径或绝对路径。 |
-| `format` | 内置格式 | 优先显示进度条和百分比。列宽足够时显示用时，有历史数据时还会显示模块和 chunk 数量。自定义格式保持原样。 |
+| `format` | 内置格式 | 优先显示进度条和百分比，空间足够时显示用时和历史计数。使用自定义格式时，先展开占位符、测量可见文字，再用剩余列绘制进度条。 |
 | `width` | `40` | 进度条的最大列数。正小数向下取整，最少为 1 列。零、负数和非有限值使用默认宽度。 |
 | `complete` / `incomplete` | `█` / `░` | 已完成和未完成部分的字符。传入空值时使用默认字符。 |
 | `head` | 与 `complete` 相同 | 已完成部分的末尾字符。 |
@@ -100,6 +100,10 @@ export default {
 TypeScript 项目可以导入 `PluginOptions`、`ProgressBar`、`ProgressStream` 和 `ProgressPlugin` 类型。`progress()` 返回 `ProgressPlugin`，可以直接放进 Vite 的 `plugins`，其中的钩子属于内部实现。
 
 ## 常见问题
+
+**怎样同时看到进度条、Vite 日志和压缩报告？**
+
+使用 Vite 默认的 `info` 日志级别即可。Vite 的 logger 输出消息前，进度条会让出当前行，chunk 大小警告和 `vite-plugin-compression` 的 gzip 报告都可以正常阅读。
 
 **为什么只看到一行结果，或者没有输出？**
 

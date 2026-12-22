@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { stripVTControlCharacters } from 'node:util';
 import * as vite from 'vite';
+import compression from 'vite-plugin-compression';
 import progress from 'vite-plugin-progress';
 
 const { build, createBuilder, createLogger } = vite;
@@ -162,6 +163,95 @@ test('a narrow terminal keeps the user format and cached count tokens', async t 
     project.messages.length = 0;
     await project.run({ options: { format: 'My build :percent :chunkCur/:chunkTotal' } });
     assert.ok(project.messages.includes('My build 100% 1/1'));
+});
+
+test('a narrow colored bar uses the visible width of expanded counters', async t => {
+    const project = terminalFixture(t, 'false');
+    project.stream.columns = 73;
+    await project.run();
+    project.messages.length = 0;
+    const format = '\x1b[32m构建\x1b[39m \x1b[36m[:bar]\x1b[39m :percent | Transforms: :transformCur/:transformTotal | Chunks: :chunkCur/:chunkTotal';
+    await project.run({ options: { format, renderThrottle: 0 } });
+    const frames = project.messages.filter(line => line.includes('\x1b[32m构建'));
+    assert.ok(frames.length > 1);
+    for (const frame of frames.map(stripVTControlCharacters)) {
+        const match = /^构建 \[([█░]*)\] \d+% \| Transforms: \d+\/\d+ \| Chunks: \d+\/\d+$/.exec(frame);
+        assert.ok(match, frame);
+        const labelColumns = frame.length - match[1].length + 2;
+        assert.equal(match[1].length, Math.min(40, 73 - labelColumns - Number(process.platform === 'win32')), frame);
+    }
+});
+
+test('wide fill and head characters stay whole within the requested bar width', async t => {
+    const project = terminalFixture(t, 'false');
+    await project.run({ options: { format: '[:bar] :percent', width: 6, complete: '🚀', head: '界' } });
+    assert.ok(project.messages.includes('[🚀🚀界] 100%'));
+});
+
+test('the default format reserves bar cells when cached counters have many digits', async t => {
+    const project = terminalFixture(t, 'false');
+    project.stream.columns = 100;
+    await project.run();
+    const [cache] = fs.readdirSync(project.countsDir);
+    fs.writeFileSync(path.join(project.countsDir, cache), JSON.stringify({ cacheTransformCount: 123456789012345, cacheChunkCount: 123456789012345 }));
+    project.messages.length = 0;
+    await project.run({ options: { renderThrottle: 0 } });
+    const frames = project.messages.map(stripVTControlCharacters).filter(line => line.includes('%'));
+    assert.ok(frames.length > 1);
+    for (const frame of frames) {
+        assert.match(frame, /\[[█░]{8,}\] \d+%/);
+        assert.ok(frame.length <= project.stream.columns, frame);
+    }
+});
+
+test('Vite diagnostics and compression results get their own lines beside an interactive bar', async t => {
+    const project = terminalFixture(t, 'false');
+    const lines = [];
+    let current = '';
+    let column = 0;
+    Object.assign(project.stream, {
+        cursorTo(position) { column = position; },
+        clearLine(direction) { current = direction === 1 ? current.slice(0, column) : ''; },
+        write(text) {
+            for (const part of stripVTControlCharacters(text).split(/(\n)/)) {
+                if (part === '\n') {
+                    lines.push(current);
+                    current = '';
+                    column = 0;
+                } else {
+                    current = current.slice(0, column) + part + current.slice(column + part.length);
+                    column += part.length;
+                }
+            }
+        },
+    });
+    const log = message => project.stream.write(message + '\n');
+    const notice = 'A build plugin warning';
+    let logger;
+    fs.writeFileSync(path.join(project.root, 'index.html'), '<script type="module" src="/main.js"></script>');
+    fs.writeFileSync(path.join(project.root, 'main.js'), `document.title = '${'bundle'.repeat(512)}'`);
+    await build({
+        configFile: false, root: fs.realpathSync(project.root), cacheDir: path.dirname(project.countsDir),
+        customLogger: { ...createLogger('silent'), info: log, warn: log },
+        plugins: [progress({ stream: project.stream, format: 'Progress :percent', renderThrottle: 0 }), {
+            name: 'log-during-build',
+            configResolved(config) {
+                assert.equal(config.logLevel ?? 'info', 'info');
+                logger = config.logger;
+            },
+            buildStart() { logger.warn(notice); },
+        }, compression({ threshold: 0 })],
+        build: { chunkSizeWarningLimit: 1 },
+    });
+    assert.ok(lines.includes(notice), lines.join('\n'));
+    assert.ok(lines.some(line => /^✓ built in /.test(line)), lines.join('\n'));
+    assert.ok(lines.some(line => line.includes('chunks are larger than')), lines.join('\n'));
+    assert.ok(lines.some(line => line.includes('compressed file successfully')), lines.join('\n'));
+    const gzip = fs.readdirSync(path.join(project.root, 'dist/assets')).find(name => name.endsWith('.js.gz'));
+    assert.ok(gzip);
+    assert.ok(lines.some(line => line.includes(gzip) && line.includes('gzip:')), lines.join('\n'));
+    for (const line of lines.filter(text => text.startsWith('Progress '))) assert.match(line, /^Progress \d+%$/);
+    assert.equal(lines.filter(line => line === 'Progress 100%').length, 1);
 });
 
 function buildLibrary(project, outDir, plugins) {

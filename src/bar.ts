@@ -1,9 +1,17 @@
 import colors from 'picocolors';
+import stringWidth from 'string-width';
 import type { Settings } from './settings';
 import type { ProgressBar, ProgressStream } from './types';
 
 type ProgressTokens = Record<string, unknown>;
 type Terminal = Required<Pick<ProgressStream, 'write' | 'columns' | 'cursorTo' | 'clearLine'>>;
+const visibleFrames = new WeakMap<ProgressStream, string>();
+
+export function clearProgressLine(stream: ProgressStream): void {
+    if (!visibleFrames.delete(stream)) return;
+    stream.cursorTo?.(0);
+    stream.clearLine?.(1);
+}
 
 export const phase = {
     transform: 0.05,
@@ -26,20 +34,28 @@ export function phaseProgress(start: number, end: number, count: number, previou
     return start + (end - start) * fraction;
 }
 
-export function defaultFormat(columns: number, cached: boolean): string {
-    // The bar's width counts escape sequences and unexpanded custom tokens.
-    // Reserve room for the bar before adding optional detail.
+export function defaultFormats(cached: boolean): string[] {
     const bar = `${colors.green('Building')} ${colors.cyan('[:bar]')} :percent`;
     const time = ' | Time: :elapseds';
     const counts = ' | Transforms: :transforms | Chunks: :chunks';
-    const formats = [bar + time, 'Building [:bar] :percent', '[:bar] :percent'];
+    const formats = [bar + time, 'Building [:bar] :percent', '[:bar] :percent', ':bar :percent'];
     if (cached) formats.unshift(bar + counts + time);
-    return formats.find(line => line.replace(':bar', '').length + 8 <= columns) ?? ':bar :percent';
+    return formats;
 }
 
 // Like node-progress, fill only the first occurrence of each token.
 function fill(line: string, token: string, value: unknown): string {
     return line.replace(`:${token}`, () => String(value));
+}
+
+function expand(line: string, tokens: ProgressTokens): string {
+    for (const [key, value] of Object.entries(tokens)) line = fill(line, key, value);
+    return line;
+}
+
+function repeatCells(symbol: string, columns: number): string {
+    const width = stringWidth(symbol);
+    return width ? symbol.repeat(Math.floor(columns / width)) : '';
 }
 
 /**
@@ -53,10 +69,9 @@ export class BuildProgressBar implements ProgressBar {
     readonly renderThrottle: number;
     private readonly startedAt = Date.now();
     private lastRender = -Infinity;
-    private lastDraw = '';
     private tokens: ProgressTokens = {};
 
-    constructor(private readonly template: string, private readonly settings: Settings['bar'], private readonly terminal?: Terminal) {
+    constructor(private readonly formats: string[], private readonly settings: Settings['bar'], private readonly terminal?: Terminal) {
         this.curr = settings.curr;
         this.total = settings.total;
         this.renderThrottle = settings.renderThrottle;
@@ -94,48 +109,52 @@ export class BuildProgressBar implements ProgressBar {
         // The rate needs a nonzero time, even for a render right after the start.
         const elapsed = Math.max(now - this.startedAt, 1);
         const eta = percent === 100 ? 0 : elapsed * (this.total / this.curr - 1);
-        let line = fill(this.template, 'current', this.curr);
-        line = fill(line, 'total', this.total);
-        line = fill(line, 'elapsed', (elapsed / 1000).toFixed(1));
-        line = fill(line, 'eta', Number.isFinite(eta) ? (eta / 1000).toFixed(1) : '0.0');
-        line = fill(line, 'percent', `${percent}%`);
-        line = fill(line, 'rate', Math.round(this.curr / (elapsed / 1000)));
-
-        let space = Math.max(0, terminal.columns - line.replace(':bar', '').length);
+        const values = {
+            current: this.curr, total: this.total, elapsed: (elapsed / 1000).toFixed(1),
+            eta: Number.isFinite(eta) ? (eta / 1000).toFixed(1) : '0.0', percent: `${percent}%`,
+            rate: Math.round(this.curr / (elapsed / 1000)),
+        };
         // Windows consoles wrap a line that reaches the last column.
-        if (space && process.platform === 'win32') space--;
-        const width = Math.min(this.settings.width, space);
+        const columns = terminal.columns - Number(process.platform === 'win32');
+        let line = '';
+        let width = 0;
+        for (const format of this.formats) {
+            line = expand(format, values);
+            const labels = expand(line.replace(':bar', ''), this.tokens);
+            width = Math.max(0, Math.min(this.settings.width, columns - stringWidth(labels)));
+            if (width >= Math.min(8, this.settings.width)) break;
+        }
         const completed = Math.round(width * ratio);
         const { complete, incomplete, head } = this.settings;
-        const done = completed > 0 ? complete.repeat(completed).slice(0, -1) + head : '';
-        line = fill(line, 'bar', done + incomplete.repeat(width - completed));
-        for (const [key, value] of Object.entries(this.tokens)) line = fill(line, key, value);
+        const headWidth = stringWidth(head);
+        const done = completed > 0 && headWidth <= completed
+            ? repeatCells(complete, completed - headWidth) + head : repeatCells(complete, completed);
+        line = expand(fill(line, 'bar', done + repeatCells(incomplete, width - completed)), this.tokens);
 
-        if (line === this.lastDraw) return;
+        if (line === visibleFrames.get(terminal)) return;
         terminal.cursorTo(0);
         terminal.write(line);
         terminal.clearLine(1);
-        this.lastDraw = line;
+        visibleFrames.set(terminal, line);
     }
 
     interrupt(message: string): void {
         const { terminal } = this;
         if (!terminal) return;
-        terminal.clearLine();
-        terminal.cursorTo(0);
+        const frame = visibleFrames.get(terminal);
+        clearProgressLine(terminal);
         terminal.write(message);
         terminal.write('\n');
-        terminal.write(this.lastDraw);
+        if (frame) {
+            terminal.write(frame);
+            visibleFrames.set(terminal, frame);
+        }
     }
 
     terminate(): void {
         const { terminal } = this;
         if (!terminal) return;
-        if (this.settings.clear) {
-            terminal.clearLine();
-            terminal.cursorTo(0);
-        } else {
-            terminal.write('\n');
-        }
+        if (this.settings.clear) clearProgressLine(terminal);
+        else if (visibleFrames.delete(terminal)) terminal.write('\n');
     }
 }

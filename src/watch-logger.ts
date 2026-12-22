@@ -13,13 +13,20 @@ export function observeWatchErrors(logger: Logger, observe: (error: unknown) => 
 
 // Vite 5 reads the logger from the resolved config. Its custom logger may be
 // shared across builds or rely on class methods with private fields.
-export function withErrorLogger(logger: Logger, error: Logger['error']): Logger {
+export function withLoggerHooks(logger: Logger, { beforeOutput, error }: { beforeOutput?: () => void; error?: Logger['error'] }): Logger {
+    function forward(method: 'info' | 'warn' | 'warnOnce' | 'error'): Logger['error'] {
+        return (...args) => {
+            beforeOutput?.();
+            if (method === 'error' && error) return error.apply(logger, args);
+            return logger[method](...args);
+        };
+    }
     return {
-        error,
-        info: (...args) => logger.info(...args),
-        warn: (...args) => logger.warn(...args),
-        warnOnce: (...args) => logger.warnOnce(...args),
-        clearScreen: (...args) => logger.clearScreen(...args),
+        error: forward('error'),
+        info: forward('info'),
+        warn: forward('warn'),
+        warnOnce: forward('warnOnce'),
+        clearScreen: type => { beforeOutput?.(); logger.clearScreen(type); },
         hasErrorLogged: (...args) => logger.hasErrorLogged(...args),
         get hasWarned() { return logger.hasWarned; },
         set hasWarned(value) { logger.hasWarned = value; },

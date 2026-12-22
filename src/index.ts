@@ -1,9 +1,11 @@
 import type { Plugin, ResolvedConfig } from 'vite';
+import { canRedraw, clearProgressLine } from './bar';
 import { createBuild } from './build';
 import { createEnvironments } from './environment';
 import { configureLegacyBuild } from './legacy';
 import { resolveSettings } from './settings';
 import type { PluginOptions, ProgressPlugin } from './types';
+import { withLoggerHooks } from './watch-logger';
 import { registerLegacyWorkerSetup } from './worker';
 
 export type { PluginOptions, ProgressBar, ProgressPlugin, ProgressStream } from './types';
@@ -26,9 +28,13 @@ export default function viteProgressBar(options: PluginOptions = {}): ProgressPl
         enforce: 'pre' as const,
         apply: 'build' as const,
         configResolved: {
-            order: 'post' as const,
-            handler(config: BuildConfig) {
+            order: 'pre' as const,
+            async handler(config: BuildConfig) {
                 const resolved = config as ResolvedConfig & { mainConfig?: ResolvedConfig };
+                if ((resolved.logLevel ?? 'info') === 'info' && canRedraw(settings.stream)) {
+                    Object.assign(config, { logger: withLoggerHooks(resolved.logger, { beforeOutput: () => clearProgressLine(settings.stream) }) });
+                }
+                await Promise.resolve();
                 if (!('environments' in config) && !resolved.isWorker) return configureLegacyBuild(resolved, legacy, create);
                 environments.install(resolved);
                 // A Vite 5 worker's resolved config exposes its parent's list.

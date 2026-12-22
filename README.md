@@ -85,7 +85,7 @@ export default {
 | Option | Default | Effect |
 | --- | --- | --- |
 | `srcDir` | `src` | Prefer modules in this directory for the first estimate. Use a path relative to Vite's `root` or an absolute path. |
-| `format` | Built in | Prioritize the bar and percentage. Show elapsed time and cached module and chunk counts when space allows. Custom formats stay unchanged. |
+| `format` | Built in | Prioritize the bar and percentage. Elapsed time and cached counts appear when they fit. For custom formats, the bar fills the columns left after expanding tokens and measuring the visible text. |
 | `width` | `40` | Maximum width in columns. Positive fractions round down to at least one column. Zero, negative and non-finite values use the default. |
 | `complete` / `incomplete` | `█` / `░` | Characters for completed and remaining ticks. Empty values use the defaults. |
 | `head` | Same as `complete` | Last character of the completed section. |
@@ -100,6 +100,10 @@ export default {
 TypeScript projects can import the `PluginOptions`, `ProgressBar`, `ProgressStream` and `ProgressPlugin` types. `progress()` returns a `ProgressPlugin`, which Vite accepts in `plugins`. Its hooks are internal.
 
 ## FAQ
+
+**How do I keep Vite and compression logs alongside the bar?**
+
+Use Vite's default `info` log level. The bar clears its current line before Vite's logger prints a message, including chunk warnings and gzip reports from `vite-plugin-compression`.
 
 **Why do I see one line or no output?**
 

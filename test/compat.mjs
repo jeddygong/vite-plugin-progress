@@ -5,6 +5,7 @@ import path from 'node:path';
 import { pack } from '../scripts/pack.mjs';
 
 const defaults = ['5.0.0', '5.4.21', '6.0.1', '6.4.6', '7.0.0', '7.1.4', '7.3.8', '8.0.0', '8.4.1', '8.4.3', '8.4.5'];
+const compressionVersion = JSON.parse(fs.readFileSync('package.json', 'utf8')).devDependencies['vite-plugin-compression'];
 const buildTests = ['build.test.mjs', 'late-output.test.mjs', 'output-validation.test.mjs', 'worker-output.test.mjs'];
 const args = process.argv.slice(2);
 const archive = args[0] === '--tarball' ? args.splice(0, 2)[1] : undefined;
@@ -71,7 +72,7 @@ try {
             private: true,
             // Only Vite's esbuild dependency needs to run its binary installer in the test project.
             allowScripts: { esbuild: true },
-            dependencies: { vite: version, 'vite-plugin-progress': 'file:../plugin.tgz', ...types },
+            dependencies: { vite: version, 'vite-plugin-progress': 'file:../plugin.tgz', 'vite-plugin-compression': compressionVersion, ...types },
         }));
         const peers = unpinned.has(version) ? '--legacy-peer-deps' : '--strict-peer-deps';
         execSync(`npm install ${peers} --no-audit --no-fund`, { cwd, stdio: 'inherit' });

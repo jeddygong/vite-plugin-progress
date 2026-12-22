@@ -1,7 +1,7 @@
 import path from 'node:path';
 import type { Plugin, ResolvedConfig, Rolldown } from 'vite';
 import { createAssetTracker } from './assets';
-import { BuildProgressBar, canRedraw, defaultFormat, phase, phaseProgress } from './bar';
+import { BuildProgressBar, canRedraw, defaultFormats, phase, phaseProgress } from './bar';
 import { getCacheData, getCachePath } from './cache';
 import { mapPlugins, wrapHooks } from './hooks';
 import { prepareLegacyOutputs } from './legacy';
@@ -13,7 +13,7 @@ import { Round } from './round';
 import type { OutputLocation } from './round';
 import type { Settings } from './settings';
 import { watchClose } from './watch-close';
-import { observeWatchErrors, withErrorLogger } from './watch-logger';
+import { observeWatchErrors, withLoggerHooks } from './watch-logger';
 import { observeWorkerOutput, workerAssets, workerOutputGenerated } from './worker';
 
 type Logger = ResolvedConfig['logger'];
@@ -202,7 +202,7 @@ export function createBuild(settings: Settings) {
         standalonePlugins = worker && mode === 'legacy' ? new WeakSet() : undefined;
         if (watching && mode !== 'environment') {
             // Vite 5 uses the resolved logger directly.
-            Object.assign(config, { logger: withErrorLogger(logger, observeWatchErrors(logger, watchOutputError)) });
+            Object.assign(config, { logger: withLoggerHooks(logger, { error: observeWatchErrors(logger, watchOutputError) }) });
         }
         if (worker) return;
         if (mode === 'legacy') prepareLegacyOutputs(build, trackOutputs);
@@ -344,9 +344,8 @@ export function createBuild(settings: Settings) {
                 round.cachePath = target.cacheForInput(input);
                 Object.assign(round, getCacheData(round.cachePath, target.legacyCacheRoot));
             }
-            const columns = stream.columns ?? 80;
-            const template = settings.format || defaultFormat(columns, round.cacheTransformCount + round.cacheChunkCount > 0);
-            round.bar = new BuildProgressBar(template, settings.bar, terminal);
+            const templates = settings.format ? [settings.format] : defaultFormats(round.cacheTransformCount + round.cacheChunkCount > 0);
+            round.bar = new BuildProgressBar(templates, settings.bar, terminal);
             round.advance(phase.transform);
         },
 

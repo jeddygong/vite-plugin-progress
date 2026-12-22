@@ -22,10 +22,12 @@
 
 ### Changed
 
-- The plugin draws the bar itself instead of using `progress`, leaving `picocolors` as its only runtime dependency. Formats, tokens and terminal output stay the same.
+- The plugin draws the bar itself and uses `string-width` to measure terminal columns. Existing formats and tokens are supported.
 
 ### Fixed
 
+- Vite diagnostics and plugins that use Vite's logger, including `vite-plugin-compression`, get a clear line while the interactive bar is active.
+- The bar uses the displayed width of colored text and expanded counters. Long counts in the default format give way to the bar in narrow terminals.
 - A failure in a later output, write or close hook, a later library format, asset validation or a worker no longer reports success, runs the callback or overwrites the cache. Failed builds keep the last successful counts.
 - Elapsed time and rate are correct when `curr` starts above zero. Numeric options are normalized before rendering. Empty `complete` and `incomplete` characters use the documented `█` and `░` instead of `=` and `-`.
 

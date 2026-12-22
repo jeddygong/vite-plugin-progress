@@ -10,7 +10,20 @@ Before the release review, move the applicable entries in [CHANGELOG.md](./CHANG
 2. Confirm that CI passed for the code you intend to release. Install with `pnpm install --frozen-lockfile`. Run `pnpm release --dry-run` to build, test and check the packed package locally. The compatibility tests install dependencies. This command skips version selection and remote permission checks.
 3. Check the branch and tag protection rules. If direct branch updates are prohibited, merge the version change through a pull request first, sync the local branch and select **as-is** in the next step.
 
-Run `pnpm audit --prod` and `pnpm audit` to review runtime and development dependencies separately. The root lockfile overrides `flat-cache` for `file-entry-cache@6` and `esbuild` for `tsup@8`. Recheck those overrides when upgrading the parent tools. Example projects have separate lockfiles.
+Check the root lockfile for known vulnerabilities with [OSV-Scanner](https://google.github.io/osv-scanner/installation/). Do not use `pnpm audit`. The pinned pnpm 8 sends it to an npm audit endpoint that the registry has retired, which responds with HTTP 410. [pnpm#11265](https://github.com/pnpm/pnpm/issues/11265)
+
+```sh
+osv-scanner scan source --lockfile=pnpm-lock.yaml
+grep -E '^  /.*\(@' pnpm-lock.yaml
+```
+
+OSV-Scanner 2.8.0 skips lockfile v6 entries whose peer suffix names a scoped package, such as the `vite` entry. [osv-scalibr#2479](https://github.com/google/osv-scalibr/issues/2479) The `grep` command lists those entries. Query each listed version with the [OSV API](https://google.github.io/osv.dev/post-v1-query/). A `{}` response means OSV lists no vulnerabilities for that version.
+
+```sh
+curl -sd '{"package":{"ecosystem":"npm","name":"vite"},"version":"8.4.1"}' https://api.osv.dev/v1/query
+```
+
+A finding affects users of the plugin only if `pnpm why --prod <package>` lists the package. Other findings affect the development and release tools. The root lockfile overrides `flat-cache` for `file-entry-cache@6` and `esbuild` for `tsup@8`. Recheck those overrides when upgrading the parent tools. Example projects have separate lockfiles.
 
 ## Publish
 

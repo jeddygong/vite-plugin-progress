@@ -1,6 +1,6 @@
 {
   "name": "vite-plugin-progress",
-  "version": "0.1.0-rc.2",
+  "version": "0.1.0",
   "description": "A progress bar plugin for Vite.",
   "files": [
     "dist",

@@ -26,6 +26,19 @@ async function waitFor(predicate, message) {
     assert.ok(predicate(), message);
 }
 
+// On Windows a polling watcher or a virus scanner can hold a file open briefly,
+// which makes a rename or unlink fail. Retry these transient errors.
+function retryLocked(operation) {
+    for (let attempt = 1; ; attempt++) {
+        try {
+            return operation();
+        } catch (error) {
+            if (attempt === 10 || !['EACCES', 'EBUSY', 'EPERM'].includes(error.code)) throw error;
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, attempt * 50);
+        }
+    }
+}
+
 function createFixture(t, logLevel = 'info', onComplete, root = fs.mkdtempSync(path.join(os.tmpdir(), 'progress-watch-'))) {
     const cache = path.join(root, 'cache', 'vite-plugin-progress');
     const messages = [];
@@ -43,7 +56,8 @@ function createFixture(t, logLevel = 'info', onComplete, root = fs.mkdtempSync(p
         try {
             await watcher?.close();
         } finally {
-            fs.rmSync(root, { recursive: true, force: true });
+            // On Windows, files can stay busy briefly after the watcher closes.
+            fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 });
         }
     }
     t.after(close);
@@ -54,7 +68,7 @@ function createFixture(t, logLevel = 'info', onComplete, root = fs.mkdtempSync(p
         fs.writeFileSync(next, code);
         modified++;
         fs.utimesSync(next, modified, modified);
-        fs.renameSync(next, path.join(root, fileName));
+        retryLocked(() => fs.renameSync(next, path.join(root, fileName)));
     }
 
     async function start({ plugins = [], formats = ['es'], outputPlugins, skipWrite, bundlerWatch, tty = false, progress = cjsProgress } = {}) {
@@ -234,7 +248,7 @@ for (const [failure, outputOnly, logLevel, rejectFormat] of failures) {
         const beforeFailure = cacheFile && fs.statSync(cacheFile).mtimeMs;
 
         if (failure === 'disk write') {
-            fs.renameSync(directory, backup);
+            retryLocked(() => fs.renameSync(directory, backup));
             fs.writeFileSync(directory, 'a file cannot contain any output chunks');
         }
         rejectOutput = true;
@@ -256,8 +270,8 @@ for (const [failure, outputOnly, logLevel, rejectFormat] of failures) {
         }
 
         if (failure === 'disk write') {
-            fs.unlinkSync(directory);
-            fs.renameSync(backup, directory);
+            retryLocked(() => fs.unlinkSync(directory));
+            retryLocked(() => fs.renameSync(backup, directory));
         }
         rejectOutput = false;
         project.edit('export const value = "recovered"');

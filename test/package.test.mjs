@@ -1,14 +1,33 @@
 import assert from 'node:assert/strict';
-import { execFileSync, execSync } from 'node:child_process';
+import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import zlib from 'node:zlib';
 import { pack } from '../scripts/pack.mjs';
+
+// Extract in Node instead of with tar: on Windows, Git's GNU tar can come first
+// on the PATH and treats the drive letter of an absolute archive path as a host.
+function unpack(archive, directory) {
+    const data = zlib.gunzipSync(fs.readFileSync(archive));
+    for (let offset = 0; offset < data.length && data[offset] !== 0;) {
+        const header = data.subarray(offset, offset + 512);
+        const field = (start, length) => header.toString('utf8', start, start + length).split('\0')[0];
+        const name = [field(345, 155), field(0, 100)].filter(Boolean).join('/');
+        // npm packs regular files only, without directory entries.
+        assert.equal(field(156, 1), '0', `Unexpected tar entry type for ${name}`);
+        const size = Number.parseInt(field(124, 12), 8);
+        const file = path.join(directory, name);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, data.subarray(offset + 512, offset + 512 + size));
+        offset += 512 + Math.ceil(size / 512) * 512;
+    }
+}
 
 function fixture(t) {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'progress-package-'));
-    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true, maxRetries: 10 }));
     const cwd = path.join(directory, 'project');
     fs.mkdirSync(cwd);
     for (const file of ['package.json', 'tsconfig.json', 'src', 'LICENSE', 'CHANGELOG.md', 'README.md', 'README.zh-CN.md']) {
@@ -41,7 +60,7 @@ test('release tarballs link both READMEs to files at the candidate tag', t => {
         fs.writeFileSync(manifest, JSON.stringify({ ...pkg, version }));
         const tag = 'v' + version;
         const archive = pack(directory, cwd, tag);
-        execFileSync('tar', ['-xzf', archive, '-C', directory]);
+        unpack(archive, directory);
         for (const [i, name] of readmes.entries()) {
             const packed = fs.readFileSync(path.join(directory, 'package', name), 'utf8');
             for (const example of ['vanilla', 'react', 'vue2', 'vue3']) {
@@ -65,7 +84,7 @@ test('build removes stale output and packing rejects unexpected files', async t 
     assert.deepEqual(fs.readdirSync(dist).sort(), ['index.d.mts', 'index.d.ts', 'index.js', 'index.mjs']);
     const archive = pack(directory, cwd);
     await t.test('both packed READMEs have working package links and include the changelog', () => {
-        execFileSync('tar', ['-xzf', archive, '-C', directory]);
+        unpack(archive, directory);
         const installed = path.join(directory, 'package');
         for (const filename of ['README.md', 'README.zh-CN.md']) {
             const markdown = fs.readFileSync(path.join(installed, filename), 'utf8');

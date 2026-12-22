@@ -20,7 +20,7 @@ function fixture(t) {
     t.after(() => {
         if (ci === undefined) delete process.env.CI;
         else process.env.CI = ci;
-        fs.rmSync(root, { recursive: true, force: true });
+        fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 });
     });
 
     const messages = [];

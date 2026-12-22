@@ -16,7 +16,7 @@ function fixture(t, overrides = {}, toolOverrides = {}) {
         versions: ['0.0.7'], tags: { latest: '0.0.7' }, user: 'owner', access: 'read-write', ...overrides,
     };
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'progress-release-test-'));
-    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 }));
     fs.mkdirSync(path.join(root, 'dist'));
     for (const file of ['README.md', 'README.zh-CN.md', 'CHANGELOG.md', 'LICENSE']) fs.writeFileSync(path.join(root, file), '');
     const writeManifest = (dir, version) => fs.writeFileSync(path.join(dir, 'package.json'),

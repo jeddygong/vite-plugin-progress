@@ -136,7 +136,7 @@ export async function release(args, tools, env = process.env) {
     try {
         await publish(directory, tools);
     } finally {
-        fs.rmSync(directory, { recursive: true, force: true });
+        fs.rmSync(directory, { recursive: true, force: true, maxRetries: 10 });
     }
 }
 

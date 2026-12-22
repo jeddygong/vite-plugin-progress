@@ -45,7 +45,7 @@ test('successful sibling workers preserve the last successful parent cache when 
     t.after(() => {
         if (previousCI === undefined) delete process.env.CI;
         else process.env.CI = previousCI;
-        fs.rmSync(root, { recursive: true, force: true });
+        fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 });
     });
     const cacheDir = path.join(root, 'cache');
     const countsDir = path.join(cacheDir, 'vite-plugin-progress');
@@ -112,7 +112,7 @@ for (const [placement, hook, emitAsset] of [
         t.after(() => {
             if (previousCI === undefined) delete process.env.CI;
             else process.env.CI = previousCI;
-            fs.rmSync(root, { recursive: true, force: true });
+            fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 });
         });
         fs.writeFileSync(path.join(root, 'main.js'), "export const worker = new Worker(new URL('./worker.js', import.meta.url));");
         fs.writeFileSync(path.join(root, 'worker.js'), 'self.postMessage(42);');
@@ -207,7 +207,7 @@ for (const [placement, hook, emitAsset] of [
 for (const hook of ['closeBundle', 'buildStart']) {
     test(`a standalone worker reports the outcome of a dynamically added ${hook} when observable`, async t => {
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'progress-worker-close-'));
-        t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+        t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 }));
         fs.writeFileSync(path.join(root, 'main.js'), "export const worker = new Worker(new URL('./worker.js', import.meta.url));");
         fs.writeFileSync(path.join(root, 'worker.js'), 'self.postMessage(42);');
         const standaloneVite5 = version.startsWith('5.');
@@ -253,7 +253,7 @@ for (const hook of ['closeBundle', 'buildStart']) {
 
 test('workers sharing output plugins report their own results without a parent progress instance', { timeout: 10000 }, async t => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'progress-sibling-workers-'));
-    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 }));
     fs.writeFileSync(path.join(root, 'main.js'), "export * from './launch-a.js'; export * from './launch-b.js';");
     for (const key of ['a', 'b']) {
         fs.writeFileSync(path.join(root, `launch-${key}.js`),

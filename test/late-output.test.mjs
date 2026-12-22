@@ -19,7 +19,7 @@ for (const [phase, hook, write] of [
         t.after(() => {
             if (previousCI === undefined) delete process.env.CI;
             else process.env.CI = previousCI;
-            fs.rmSync(root, { recursive: true, force: true });
+            fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 });
         });
         fs.writeFileSync(path.join(root, 'main.js'), 'export const answer = 42');
         const cacheDir = path.join(root, 'cache');

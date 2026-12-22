@@ -49,7 +49,7 @@ export function pack(directory, cwd = process.cwd(), ref = 'develop') {
         assert.deepEqual(archive.files.map(file => file.path).sort(), files);
         return path.resolve(directory, archive.filename);
     } finally {
-        fs.rmSync(stage, { recursive: true, force: true });
+        fs.rmSync(stage, { recursive: true, force: true, maxRetries: 10 });
     }
 }
 

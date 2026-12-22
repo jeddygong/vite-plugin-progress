@@ -11,7 +11,7 @@ const { build, createBuilder, createLogger } = vite;
 
 function fixture(t) {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'vite-progress-'));
-    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true, maxRetries: 10 }));
     const cacheDir = path.join(directory, 'cache');
     const countsDir = path.join(cacheDir, 'vite-plugin-progress');
     const root = path.join(directory, 'project');
